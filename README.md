@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.9**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.0**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -55,9 +55,9 @@
 
 可选本地依赖（ffmpeg / ffprobe，仅影响下列本地处理工具，不影响插件加载、画布同步与其他工具）：
 
-- `wujie_image_transform`（rotate / crop / scale / split）与 `wujie_video_frame`（截取首帧 / 尾帧 / 指定时间帧）需要运行 canvas-agent 网关的电脑的 `PATH` 中同时有 `ffmpeg` 和 `ffprobe`（完整版 ffmpeg 的 `bin` 目录，或系统包管理器安装）。
+- `wujie_image_transform`（rotate / crop / scale / split）与 `wujie_video_frame`（截取首帧 / 尾帧 / 指定时间帧）需要运行 canvas-agent 网关的电脑上有 `ffmpeg` 和 `ffprobe`（完整版 ffmpeg 的 `bin` 目录，或系统包管理器安装）。
 - `wujie_video_reference_prepare`（多参参考图拼网格）只需要 `ffmpeg`。
-- `ffprobe` 固定从 `PATH` 查找；`WUJIE_FFMPEG` 环境变量只用于覆盖 `ffmpeg` 可执行文件路径。
+- 可执行文件发现顺序：`ffmpeg` 用 `WUJIE_FFMPEG`（如设置）否则 `PATH`；`ffprobe` 用 `WUJIE_FFPROBE`（如设置）→ `WUJIE_FFMPEG` 同目录的 `ffprobe(.exe)`（便携版目录布局）→ `PATH`。`WUJIE_FFPROBE` 与 `WUJIE_FFMPEG` 都只覆盖对应可执行文件路径。
 - 缺少依赖时，上述工具会在执行前/执行中直接返回错误（如「未找到 ffmpeg，无法执行本地图像/视频处理」或「读取媒体信息失败」），不会创建画布节点或任务记录，也不会改动原图/原视频；其余工具不依赖本机 ffmpeg（由网关/ComfyUI 侧执行）。
 
 ## 数据目录
@@ -72,6 +72,8 @@
 | `comfyui-gateway/data/canvas-agent-sync-data/backups/` | 每次拉取/合并前自动备份 |
 
 升级或回滚前请先备份上述数据目录；不要在不同分支间直接覆盖正在使用的 `snapshot.json`。
+
+**任务与输出保留策略**：网关在每次保存任务状态时清理已交付（`delivered=true`）且交付超过 2 小时的 `jobs.json` 记录及 `media/` 中对应交付副本（`DELIVERED_KEEP_MS=2h`）；未交付/运行中任务不会按时间删除，由看门狗继续跟踪。`tool-outputs/` 及用户指定 `outputDir` 里的本地结果文件、以及画布已插入的 Blob 不会被该清理删除，需要时由用户/运维按磁盘情况自行归档清理。备份目录由网关按自身策略滚动清理。
 
 ## 网关接口
 
@@ -95,13 +97,14 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.9 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.0 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
 | `gateway/tool-runtime.js` | 基础 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
 | `gateway/toolkit-adapters.js` | 超分、图片/视频便捷工具包、LoRA 等 8 个适配工具的实现 |
-| `tests/video-supervisor.test.mjs` | 看门狗与并发器单元测试（`node --test tests/video-supervisor.test.mjs`；不随投稿包分发） |
+| `tests/video-supervisor.test.mjs` | 看门狗与并发器单元测试（不随投稿包分发） |
+| `tests/tools-contract.test.mjs` | 15 个工具的公开契约、LoRA/输出 schema 与 ffprobe 发现顺序测试（`node --test tests/*.test.mjs`；不随投稿包分发） |
 | `docs/AGENT_TOOLS.md` | 面向 DSH 之外 Agent/脚本的工具手册：发现调用、公共 guidance、15 个工具参数/返回/依赖与示例（不随投稿包分发，同步到魔搭数据集） |
 
 ## 外部调用

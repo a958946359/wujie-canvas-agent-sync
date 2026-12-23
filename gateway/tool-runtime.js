@@ -27,7 +27,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve as resolvePath } from 'node:path'
+import { basename, dirname, extname, join, posix, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -116,13 +116,41 @@ async function runFfmpeg(args, timeoutMs = 10 * 60 * 1000) {
   throw new Error(`未找到 ffmpeg，无法执行本地图像/视频处理（${lastError?.message || 'ENOENT'}）`)
 }
 
+// Resolution order for ffprobe: explicit override, sibling of WUJIE_FFMPEG
+// (the common portable-install layout), then PATH. Exported for unit tests.
+export function ffprobeCandidates(env = process.env, platform = process.platform) {
+  const candidates = []
+  const explicit = String(env.WUJIE_FFPROBE || '').trim()
+  if (explicit) candidates.push(explicit)
+  const ffmpeg = String(env.WUJIE_FFMPEG || '').trim()
+  if (ffmpeg) {
+    const dir = dirname(ffmpeg)
+    if (dir && dir !== '.' && dir !== ffmpeg) {
+      candidates.push(platform === 'win32' ? join(dir, 'ffprobe.exe') : posix.join(dir.replaceAll('\\', '/'), 'ffprobe'))
+    }
+  }
+  candidates.push('ffprobe')
+  return [...new Set(candidates)]
+}
+
 async function probeMedia(path) {
   let output = ''
-  try {
-    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height,duration:format=duration', '-of', 'json', path], { timeout: 20000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
-    output = stdout
-  } catch (error) {
-    throw new Error(`读取媒体信息失败：${String(error?.stderr || error?.message || error).slice(-300)}`)
+  let lastError = null
+  for (const bin of ffprobeCandidates()) {
+    try {
+      const { stdout } = await execFileAsync(bin, ['-v', 'error', '-show_entries', 'stream=width,height,duration:format=duration', '-of', 'json', path], { timeout: 20000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
+      output = stdout
+      lastError = null
+      break
+    } catch (error) {
+      lastError = error
+      if (error?.code === 'ENOENT') continue
+      throw new Error(`ffprobe 执行失败：${String(error?.stderr || error?.message || error).slice(-300)}`)
+    }
+  }
+  if (lastError) {
+    if (lastError.code === 'ENOENT') throw new Error(`未找到 ffprobe，无法读取本地媒体信息（${lastError.message}）`)
+    throw new Error(`读取媒体信息失败：${String(lastError?.stderr || lastError?.message || lastError).slice(-300)}`)
   }
   const parsed = JSON.parse(output)
   const stream = (parsed.streams || []).find((item) => item.width && item.height) || {}

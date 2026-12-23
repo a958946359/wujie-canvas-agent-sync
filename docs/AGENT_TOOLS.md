@@ -10,7 +10,7 @@
   - 这是面向调用方主动查询的接口；DSH 使用自己的静态工具声明，不在每次模型调用时请求此接口。
 - 执行工具：`POST /api/plugins/canvas-agent/tools/execute`
   - body：`{ "tool": "wujie_xxx", "args": { ... }, "settings": { ... } }`。
-  - 需要无界画布协议同意头（如 `x-canvas-agreement-version`、`x-canvas-agreement-sha256`、`x-canvas-client-id`），可从本机画布协议/已同意客户端取得。
+  - 执行生成/工具需要三个协议同意头：`x-canvas-agreement-version`、`x-canvas-agreement-sha256`、`x-canvas-client-id`。先 `GET /api/agreement` 读取当前 `version` 与 `sha256`；`clientId` 必须是用户已在无界画布页面点击同意后，本机记录中与当前版本和哈希匹配的客户端 id。DSH 的授权实现会从 `workbenchRoot/comfyui-gateway/data/agreement-consent.json` 的 `clients[]` 里选择 `version`、`sha256` 匹配且 `acceptedAt` 最新的 `clientId`。其他 Agent 应只复用已授权记录，不应伪造同意或自动替用户点击同意；无匹配记录时提示用户先在画布同意协议。只调用 `GET /tools` 发现工具不需要这三个头。
   - 返回 `{ "ok": true, "tool": "...", "result": ... }`；失败返回非 2xx 与 `{ ok:false, error, code? }`，不会伪装成成功。
 - 本机网关端口以无界实际配置为准（本仓库测试环境使用 `8294`，其他安装可能不同）；可用网关 `GET /health` 确认服务。
 
@@ -21,7 +21,7 @@
 3. **LoRA**：`wujie_list_loras(q?)` 返回可用权重文件名；支持的生成/编辑/视频工具可在顶层 `loras` 或 `params.loras` 传最多 10 个 `[{name, strength}]`。
 4. **等待与看门狗**：`waitSeconds` 只决定本次调用阻塞多久。异步视频任务返回 `queued/running` 或等待超时后，由网关看门狗继续跟踪、下载并回写进度/最终媒体到画布，**无需再次调用工具就能完成**。`wujie_video_status` 是可选主动查询；`wujie_video_cancel` 按任务 id 取消，终态由看门狗回写任务。
 5. **结果与重试**：成功结果包含本地输出路径，并发布为画布 `agent-*` 节点。失败/取消是明确错误；重试请提交新任务，不复用已取消/已结束的任务 id（看门狗内部也拒绝重复终态）。
-6. **本地依赖**：`wujie_image_transform` 与 `wujie_video_frame` 需要运行 canvas-agent 的机器同时有 `ffmpeg`、`ffprobe`；`wujie_video_reference_prepare` 只需 `ffmpeg`。缺依赖只让对应本地工具报错且不创建画布任务，其他网关/ComfyUI 工具不受影响。`WUJIE_FFMPEG` 只覆盖 ffmpeg 路径，ffprobe 固定从 PATH 找。
+6. **本地依赖**：`wujie_image_transform` 与 `wujie_video_frame` 需要运行 canvas-agent 的机器同时有 `ffmpeg`、`ffprobe`；`wujie_video_reference_prepare` 只需 `ffmpeg`。缺依赖只让对应本地工具报错且不创建画布任务，其他网关/ComfyUI 工具不受影响。`ffmpeg` 用 `WUJIE_FFMPEG`（如设置）否则 `PATH`；`ffprobe` 依次用 `WUJIE_FFPROBE`、`WUJIE_FFMPEG` 同目录的 `ffprobe(.exe)`、`PATH`。
 7. **视频生成模式**：`video-h3-ref2va-novdn` 需要 `mode:"reference"` 并提供参考图/音频/视频，或 `mode:"text"` 纯文生；缺参考素材或显存不足会返回明确错误。首次选择模型先查 `wujie_model_schema`。
 8. **视频超分模型**：仅接受网关实际注册为 `upscale` 类的视频工作流。默认 `video-seedvr2-upscale`；`video-relayvsr-2x` 在已注册时可用。其他 id 会返回 `not_upscale_workflow`。画布“放大”的点击界面当前只展示图片工作流；视频超分是 Agent/API 能力。
 9. **进度口径**：仅写网关真实返回的 `progress/phase/step/totalSteps`。RIFE 等没有步数的任务可能只有数值进度，不伪造 `0/N→N/N`。

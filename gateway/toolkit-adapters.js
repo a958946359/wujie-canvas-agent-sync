@@ -22,6 +22,57 @@ const jsonRender = (value) => ({
   content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
 })
 
+// Machine-readable result contracts for tools implemented in this module.
+// Properties are intentionally permissive where upstream adapters add extra
+// metadata, while the fields external agents rely on are declared explicitly.
+const nullableString = { anyOf: [{ type: 'string' }, { type: 'null' }] }
+const imageFileSchema = {
+  type: 'object',
+  properties: {
+    path: { type: 'string' },
+    mimeType: { type: 'string' },
+    bytes: { type: 'integer' },
+  },
+  required: ['path'],
+}
+const imageListProperties = {
+  count: { type: 'integer' },
+  images: { type: 'array', items: imageFileSchema },
+}
+const publishProperties = {
+  canvasAgentJob: nullableString,
+  canvasNodesQueued: { type: 'integer' },
+}
+const publishedImageOutput = (properties, required) => ({
+  type: 'object',
+  properties: { ...properties, ...publishProperties },
+  required,
+})
+const asyncVideoOutput = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    status: { type: 'string' },
+    progress: { type: 'number' },
+    phase: nullableString,
+    step: { type: ['number', 'null'] },
+    totalSteps: { type: ['number', 'null'] },
+    model: { type: 'string' },
+    error: nullableString,
+    path: { type: 'string' },
+    bytes: { type: 'integer' },
+    mimeType: { type: 'string' },
+    createdAt: { type: 'string' },
+    completedAt: { type: 'string' },
+    note: { type: 'string' },
+    canvasAgentJob: nullableString,
+    taskId: { type: 'string' },
+    params: { type: 'object' },
+    sourcePaths: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['id', 'status'],
+}
+
 const numberArg = (value, field, { min = -Infinity, max = Infinity, fallback = undefined } = {}) => {
   if (value === undefined || value === null || value === '') return fallback
   const number = Number(value)
@@ -121,6 +172,7 @@ export function registerToolkitAdapters(ctx) {
     name: 'wujie_list_loras',
     description: '列出当前无界画布 ComfyUI 中可用的 LoRA 权重文件。可在 wujie_generate_image / wujie_edit_image / wujie_generate_video 的 params.loras 里传入 [{name, strength}] 叠加（最多 10 个）。',
     parameters: { type: 'object', properties: { q: { type: 'string', description: '按名称过滤（可选）' } } },
+    output: { schema: { type: 'object', properties: { count: { type: 'integer' }, loras: { type: 'array', items: { type: 'string' } } }, required: ['count', 'loras'] } },
     render: jsonRender,
     timeoutMs: 30000,
     async execute(args = {}, exec = {}) {
@@ -148,6 +200,7 @@ export function registerToolkitAdapters(ctx) {
         prompt: { type: 'string', description: '可选提示词' },
       },
     },
+    output: { schema: publishedImageOutput({ model: { type: 'string' }, ...imageListProperties }, ['model', 'count', 'images']) },
     render: jsonRender,
     timeoutMs: 16 * 60 * 1000,
     async execute(args = {}, exec = {}) {
@@ -201,6 +254,7 @@ export function registerToolkitAdapters(ctx) {
         params: { type: 'object', description: '可选额外编辑参数' },
       },
     },
+    output: { schema: publishedImageOutput({ model: { type: 'string' }, prompt: { type: 'string' }, ...imageListProperties }, ['model', 'count', 'images']) },
     render: jsonRender,
     timeoutMs: 16 * 60 * 1000,
     async execute(args = {}, exec = {}) {
@@ -257,6 +311,7 @@ export function registerToolkitAdapters(ctx) {
         cols: { type: 'integer', description: 'split 列数，默认 2' },
       },
     },
+    output: { schema: publishedImageOutput({ operation: { type: 'string', enum: ['rotate', 'crop', 'scale', 'split'] }, ...imageListProperties }, ['operation', 'count', 'images']) },
     render: jsonRender,
     timeoutMs: 10 * 60 * 1000,
     async execute(args = {}, exec = {}) {
@@ -343,6 +398,7 @@ export function registerToolkitAdapters(ctx) {
         waitSeconds: { type: 'number', description: '等待完成秒数，0 表示立即返回任务 id，默认 120' },
       },
     },
+    output: { schema: asyncVideoOutput },
     render: jsonRender,
     timeoutMs: 20 * 60 * 1000,
     async execute(args = {}, exec = {}) {
@@ -377,6 +433,7 @@ export function registerToolkitAdapters(ctx) {
         waitSeconds: { type: 'number', description: '等待完成秒数，默认 180' },
       },
     },
+    output: { schema: asyncVideoOutput },
     render: jsonRender,
     timeoutMs: 25 * 60 * 1000,
     async execute(args = {}, exec = {}) {
@@ -410,6 +467,7 @@ export function registerToolkitAdapters(ctx) {
         time: { type: 'number', description: 'position=time 时的秒数' },
       },
     },
+    output: { schema: publishedImageOutput({ position: { type: 'string', enum: ['first', 'last', 'time'] }, seek: { type: 'number' }, ...imageListProperties }, ['position', 'images']) },
     render: jsonRender,
     timeoutMs: 5 * 60 * 1000,
     async execute(args = {}, exec = {}) {
@@ -449,6 +507,7 @@ export function registerToolkitAdapters(ctx) {
         height: { type: 'integer', description: '每格高度，默认 432' },
       },
     },
+    output: { schema: publishedImageOutput({ grid: imageFileSchema, rows: { type: 'integer' }, cols: { type: 'integer' }, ...imageListProperties }, ['grid', 'rows', 'cols', 'images']) },
     render: jsonRender,
     timeoutMs: 5 * 60 * 1000,
     async execute(args = {}, exec = {}) {
