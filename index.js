@@ -1,6 +1,6 @@
-export const id = "canvas-agent";
+﻿export const id = "canvas-agent";
 export const name = "画布代理与同步";
-export const version = "2.0.4";
+export const version = "2.0.5";
 export const inject = ["canvas"];
 
 const POLL_MS = 650;
@@ -1002,10 +1002,6 @@ function installCanvasSync(ctx) {
                 if (typeof localRaw !== "string" || !localRaw) return;
                 const localParsed = parseStore(localRaw);
                 if (!localParsed) return;
-                if (hasLoadingAgentTask(localParsed)) {
-                    pauseForBusy("本地画布还有加载中的生成节点");
-                    return;
-                }
                 const localHash = await sha256Hex(canonicalJson(localParsed));
                 if (localHash !== lastLocalHash) {
                     lastLocalHash = localHash;
