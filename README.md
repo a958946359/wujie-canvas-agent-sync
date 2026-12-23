@@ -42,6 +42,13 @@
 
 运行环境：无界画布插件引擎 `>=0.24`，网关 `>=0.24`；生图/视频实际执行需要本机网关及 ComfyUI 工作流可用。插件不内置模型，不需要额外 npm 依赖。
 
+可选本地依赖（ffmpeg / ffprobe，仅影响下列本地处理工具，不影响插件加载、画布同步与其他工具）：
+
+- `wujie_image_transform`（rotate / crop / scale / split）与 `wujie_video_frame`（截取首帧 / 尾帧 / 指定时间帧）需要运行 canvas-agent 网关的电脑的 `PATH` 中同时有 `ffmpeg` 和 `ffprobe`（完整版 ffmpeg 的 `bin` 目录，或系统包管理器安装）。
+- `wujie_video_reference_prepare`（多参参考图拼网格）只需要 `ffmpeg`。
+- `ffprobe` 固定从 `PATH` 查找；`WUJIE_FFMPEG` 环境变量只用于覆盖 `ffmpeg` 可执行文件路径。
+- 缺少依赖时，上述工具会在执行前/执行中直接返回错误（如「未找到 ffmpeg，无法执行本地图像/视频处理」或「读取媒体信息失败」），不会创建画布节点或任务记录，也不会改动原图/原视频；其余工具不依赖本机 ffmpeg（由网关/ComfyUI 侧执行）。
+
 ## 数据目录
 
 | 目录 | 内容 |
@@ -97,7 +104,9 @@
 - `permissions.storage: "plugin"` / `permissions.fs: "plugin"`：网关只为插件自身写入队列、素材、共享快照、Blob 和备份；落点在网关 `data/canvas-agent-data` 与 `data/canvas-agent-sync-data`，不在插件安装目录内，不改用户其他文件。停用/卸载保留这些数据以便重新启用后恢复。
 - `defaultEnabled: false`：按投稿指引第三方插件默认禁用；首次发现后是否启用由用户在插件页决定（本机手动启用状态不受影响）。
 - `contributes.canvasOverlays: ["canvas-agent-host"]`：客户端通过 `ctx.canvas.canvasOverlays.register` 注册的 overlay id；`contributes.routes` 列出实际挂载的 `/api/plugins/canvas-agent/*` 和兼容保留的 `/api/plugins/canvas-sync/*` 路由前缀（仅声明，实际挂载由网关入口 `apply` 完成）。
-- **浏览器本地存储（官方检查器 WARNING，不是运行时错误）**：客户端必须直接使用浏览器的 `localStorage`（同步版本标记、标签页 leader 锁、客户端 id）、`sessionStorage`（agent worker id）和画布同源 IndexedDB（读取/写回 `canvas_store`、`image_files`、`media_files`）才能同步现有画布数据；这些是画布原生数据格式所需，无法用 `ctx.canvas.storage` 的插件键值存储替代。官方 `check-plugin.mjs` 会对这些 `localStorage`/`sessionStorage` 直接访问报 14 条 WARNING，无 ERROR。
+- **官方检查器 WARNING（共 15 条，均不是运行时错误，无 ERROR）**：
+  - 14 条来自浏览器本地存储：客户端必须直接使用浏览器的 `localStorage`（同步版本标记、标签页 leader 锁、客户端 id）、`sessionStorage`（agent worker id）和画布同源 IndexedDB（读取/写回 `canvas_store`、`image_files`、`media_files`）才能同步现有画布数据；这些是画布原生数据格式所需，无法用 `ctx.canvas.storage` 的插件键值存储替代。
+  - 1 条来自 `gateway/tool-runtime.js` 的 `process.env.WUJIE_FFMPEG` 读取（`reads process.env; use host services`）：仅用于可选覆盖本地 `ffmpeg` 可执行文件路径，不读取、不保存任何 API Key/token/密钥。
 - 画布页面内的生成节点只通过宿主公开的 `ctx.canvas.canvasOverlays`、原生节点 `host.addNode/updateNode/updateMetadata/uploadImage/uploadMedia/applyOps` API 写入；不使用宿主私有包或 `@/` 导入，不修改宿主核心文件。
 
 ## 许可
