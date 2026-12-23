@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.7**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.8**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -34,7 +34,7 @@
 - 插件停用/重载会清理旧计时器，重新启用后从 `jobs.json` 恢复 `watchOwner=supervisor` 或待接管的未完成任务，不依赖下一次工具调用。`wujie_video_status` 仍可用于主动查询进度；`wujie_video_cancel` 取消后看门狗会把 `cancelled` 写回画布任务。
 - 进度口径：只写网关真实返回的 `progress/phase/steps`。`/v1/videos/:id` 返回的 `steps` 存在时才显示/记录 `step/totalSteps`；像 RIFE 这样网关不提供步数的任务只记录整体数值进度，不伪造 `0/N→N/N`。
 - 并发保护：`wujie_generate_image`、`wujie_edit_image`、`wujie_generate_video`、`wujie_image_upscale`、`wujie_four_view`、`wujie_video_interpolate`、`wujie_video_upscale` 这些重工具共用插件网关的 FIFO 并发上限（默认 2 个在途，其余排队，请求取消会移出队列）；状态查询/取消/列表等轻量工具不受限制。看门狗轮询另有独立的并发上限 2。
-- 视频超分模型：`wujie_video_upscale` 默认 `video-seedvr2-upscale`，也支持当前网关注册为 `upscale` 类的模型（例如 `video-relayvsr-2x`）。模型必须由网关标记为超分工作流，否则网关会返回 `not_upscale_workflow`；不同安装的注册表可能不同，以当前网关实际可用列表为准（2.0.7 修正了旧描述把 `video-esrgan_2x` 一律写成可用的问题）。
+- 视频超分模型：`wujie_video_upscale` 默认 `video-seedvr2-upscale`，也支持当前网关注册为 `upscale` 类的模型（例如 `video-relayvsr-2x`）。模型必须由网关标记为超分工作流，否则网关会返回 `not_upscale_workflow`；不同安装的注册表可能不同，以当前网关实际可用列表为准。2.0.8 清理了版本说明中的过时模型举例。
 
 ### 画布同步（本地跨浏览器）
 
@@ -95,7 +95,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.7 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.8 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
