@@ -89,7 +89,8 @@ export function registerToolkitAdapters(ctx) {
       throw new Error('网关没有返回视频任务 id')
     }
     if (jobId) await agentUpdate(base, headers, jobId, { taskId: id })
-    const onSnapshot = jobId ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap) : undefined
+    const activeWatcher = waitSeconds > 0
+    const onSnapshot = jobId ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap, { active: activeWatcher }) : undefined
     let snapshot
     if (waitSeconds <= 0) {
       snapshot = snapshotOf(created, id)
@@ -107,7 +108,12 @@ export function registerToolkitAdapters(ctx) {
     if (snapshot.status === 'failed' || snapshot.status === 'cancelled') {
       return { ...snapshot, canvasAgentJob: jobId || undefined, ...extra }
     }
-    return { ...snapshot, note: '任务仍在运行，请用 wujie_video_status 查询。', canvasAgentJob: jobId || undefined, ...extra }
+    if (jobId) {
+      // waitSeconds: 0 (or a timed-out wait) must not orphan the canvas job:
+      // hand it to the gateway supervisor so it is finished in the background.
+      await agentUpdate(base, headers, jobId, { heartbeatAt: Date.now(), watchOwner: 'pending', watchdogPending: true })
+    }
+    return { ...snapshot, note: '任务已交给网关看门狗在后台继续跟踪，完成后会自动回写画布；无需再次调用 wujie_video_status（也可主动查询）。', canvasAgentJob: jobId || undefined, ...extra }
   }
 
   // ---- wujie_list_loras ---------------------------------------------------

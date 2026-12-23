@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createLimiter, createVideoSupervisor, isJobLive } from "./video-supervisor.js";
 
 export const inject = ["gateway"];
 
@@ -14,6 +15,14 @@ const DELIVERED_KEEP_MS = 2 * 60 * 60 * 1000;
 const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
 const KINDS = new Set(["image", "edit", "video"]);
 const STATES = new Set(["queued", "running", "succeeded", "failed", "cancelled"]);
+// Heavy generation tools are serialized through a small FIFO so a burst of
+// tool calls cannot flood the single-GPU gateway. Status/cancel/list calls are
+// not limited.
+const HEAVY_TOOL_NAMES = new Set([
+    "wujie_generate_image", "wujie_edit_image", "wujie_generate_video",
+    "wujie_image_upscale", "wujie_four_view", "wujie_video_interpolate", "wujie_video_upscale",
+]);
+const HEAVY_TOOL_CONCURRENCY = 2;
 const TOOL_OUTPUT_DIR = path.resolve(__dirname, "..", "..", "..", "canvas-agent-data", "tool-outputs");
 const TOOL_WORKBENCH_ROOT = path.resolve(__dirname, "..", "..", "..", "..", "..");
 
@@ -83,6 +92,9 @@ function publicJob(job) {
         updatedAt: job.updatedAt || null,
         delivered: Boolean(job.delivered),
         lease: job.lease || null,
+        heartbeatAt: job.heartbeatAt === undefined ? null : Number(job.heartbeatAt),
+        watchOwner: job.watchOwner || null,
+        watchdogPending: job.watchdogPending === true,
     };
 }
 
@@ -124,6 +136,65 @@ export function apply(ctx) {
         }
         return toolRunnerFactoryPromise;
     };
+    const heavyToolLimiter = createLimiter(HEAVY_TOOL_CONCURRENCY);
+    // The supervisor polls through the plugin's own public tool runner. It
+    // needs the gateway's listening origin; capture it from any plugin request
+    // (canvas sync clients already poll /active regularly) and from the host
+    // config when available.
+    const configuredPort = Number(ctx.gateway?.config?.port || ctx.gateway?.port || 0);
+    let supervisorBase = configuredPort > 0 ? `http://127.0.0.1:${configuredPort}` : "";
+    const rememberGatewayBase = (req) => {
+        const port = Number(req?.socket?.localPort || 0);
+        if (port > 0) supervisorBase = `http://127.0.0.1:${port}`;
+    };
+    router.use((req, _res, next) => {
+        rememberGatewayBase(req);
+        next();
+    });
+    let supervisorRunner = null;
+    let supervisorRunnerBase = "";
+    const getSupervisorRunner = async () => {
+        if (!supervisorBase) return null;
+        if (!supervisorRunner || supervisorRunnerBase !== supervisorBase) {
+            const createRunner = await loadToolRunner();
+            supervisorRunner = createRunner({
+                gateway: supervisorBase,
+                workbenchRoot: TOOL_WORKBENCH_ROOT,
+                outputDir: TOOL_OUTPUT_DIR,
+                pollIntervalMs: 2500,
+            });
+            supervisorRunnerBase = supervisorBase;
+        }
+        return supervisorRunner;
+    };
+    const logSupervisor = (line) => {
+        try {
+            ctx.gateway?.logger?.info?.(String(line));
+        } catch (error) {
+            /* logging is best effort */
+        }
+    };
+    const videoSupervisor = createVideoSupervisor({
+        loadJobs,
+        saveJobs,
+        log: logSupervisor,
+        pollTask: async (job) => {
+            const runner = await getSupervisorRunner();
+            if (!runner) {
+                const error = new Error("supervisor_gateway_not_ready");
+                error.code = "SUPERVISOR_NOT_READY";
+                throw error;
+            }
+            return await runner.execute("wujie_video_status", { id: job.taskId, waitSeconds: 0, _supervisor: true });
+        },
+    });
+    ctx.effect(() => {
+        videoSupervisor.start();
+        logSupervisor("[canvas-agent] video supervisor started");
+        return () => {
+            videoSupervisor.stop();
+        };
+    });
 
     router.post("/api/plugins/canvas-agent/jobs", (req, res) => {
         try {
@@ -175,11 +246,8 @@ export function apply(ctx) {
     router.get("/api/plugins/canvas-agent/active", (req, res) => {
         try {
             const jobs = loadJobs();
-            const active = jobs.filter((job) => (
-                job.delivered !== true
-                || job.state === "queued"
-                || job.state === "running"
-            ));
+            const now = Date.now();
+            const active = jobs.filter((job) => isJobLive(job, now));
             return res.json({
                 ok: true,
                 active: active.length,
@@ -189,7 +257,11 @@ export function apply(ctx) {
                     state: job.state,
                     delivered: job.delivered === true,
                     progress: job.progress,
+                    watchOwner: job.watchOwner || null,
+                    watchdogPending: job.watchdogPending === true,
+                    heartbeatAt: job.heartbeatAt === undefined ? null : Number(job.heartbeatAt),
                 })),
+                supervisor: videoSupervisor.status(),
             });
         } catch (error) {
             return res.status(500).json({ ok: false, error: error?.message || String(error) });
@@ -231,6 +303,20 @@ export function apply(ctx) {
             if (body.title !== undefined && typeof body.title === "string") job.title = body.title.slice(0, 120);
             if (body.resultFiles !== undefined && Array.isArray(body.resultFiles)) {
                 job.resultFiles = body.resultFiles.map((value) => String(value || "")).filter(Boolean).slice(0, 30);
+            }
+            if (body.heartbeatAt !== undefined) {
+                const value = Number(body.heartbeatAt);
+                if (Number.isFinite(value)) job.heartbeatAt = Math.max(0, Math.round(value));
+            }
+            if (body.watchOwner !== undefined) {
+                const value = body.watchOwner === null ? "" : String(body.watchOwner || "").trim().slice(0, 40);
+                job.watchOwner = value || null;
+            }
+            if (body.watchdogPending !== undefined) job.watchdogPending = body.watchdogPending === true;
+            if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") {
+                job.watchdogPending = false;
+                job.heartbeatAt = 0;
+                job.watchOwner = null;
             }
             job.updatedAt = new Date().toISOString();
             saveJobs(jobs);
@@ -412,11 +498,13 @@ export function apply(ctx) {
         };
         res.on("close", abortOnDisconnect);
         req.on("aborted", abortOnDisconnect);
+        let releaseHeavy = null;
         try {
             const runner = (await loadToolRunner())(toolRunnerConfig(req, body));
             if (!runner.names.includes(toolName)) {
                 return res.status(400).json({ ok: false, error: "未知的画布工具：" + toolName, code: "UNKNOWN_TOOL" });
             }
+            if (HEAVY_TOOL_NAMES.has(toolName)) releaseHeavy = await heavyToolLimiter.acquire(controller.signal);
             const result = await runner.execute(toolName, args, controller.signal);
             if (!res.headersSent) return res.json({ ok: true, tool: toolName, result });
         } catch (error) {
@@ -428,6 +516,7 @@ export function apply(ctx) {
             if (!res.headersSent) return res.status(status).json({ ok: false, error: error?.message || String(error), code: error?.code || undefined });
             return undefined;
         } finally {
+            if (releaseHeavy) releaseHeavy();
             res.removeListener("close", abortOnDisconnect);
             req.removeListener("aborted", abortOnDisconnect);
         }

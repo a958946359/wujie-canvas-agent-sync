@@ -799,7 +799,7 @@ export function apply(ctx, config) {
     return true
   }
 
-  async function syncVideoJobSnapshot(base, settings, headers, jobId, snapshot) {
+  async function syncVideoJobSnapshot(base, settings, headers, jobId, snapshot, watch = {}) {
     if (!jobId || !snapshot) return
     if (snapshot.status === 'completed') {
       let uploaded = false
@@ -827,7 +827,16 @@ export function apply(ctx, config) {
       await agentUpdate(base, headers, jobId, { state: 'cancelled', error: '视频生成已取消' })
       return
     }
-    const patch = { state: 'running' }
+    // A foreground waiter refreshes this heartbeat on every poll. When nobody
+    // is waiting (waitSeconds <= 0 or the wait timed out) the job is handed to
+    // the gateway's video supervisor, which adopts it and keeps polling.
+    const activeWatcher = watch.active === true
+    const patch = {
+      state: 'running',
+      heartbeatAt: Date.now(),
+      watchOwner: activeWatcher ? (watch.owner || 'foreground') : 'pending',
+      watchdogPending: !activeWatcher,
+    }
     if (typeof snapshot.id === 'string' && snapshot.id) patch.taskId = snapshot.id
     if (typeof snapshot.progress === 'number') patch.progress = snapshot.progress
     if (snapshot.phase) patch.phase = snapshot.phase
@@ -1285,9 +1294,10 @@ export function apply(ctx, config) {
   register({
     name: 'wujie_generate_video',
     description:
-      'Submit an asynchronous video generation task to Wujie Canvas (无界画布) and, by default, poll for up '
-      + 'to 30 seconds. Returns the task `id`; if status is not completed yet, call wujie_video_status with that '
-      + 'id (optionally waitSeconds up to 180) until it is completed or failed. When completed the tool downloads '
+      'Submit an asynchronous video generation task to Wujie Canvas (无界画布) and, by default, wait up '
+      + 'to 30 seconds for it. If it is still running when the wait ends, the gateway watchdog keeps tracking '
+      + 'it in the background and writes progress/final media back to the canvas automatically; calling '
+      + 'wujie_video_status is optional for checking progress yourself. Once the blocking wait sees completion the tool downloads '
       + 'the video to a local file and returns its `path`. Use wujie_model_schema first for the chosen model: '
       + '`params` carries seed/steps/cfg/transition_step/lowres_scale etc.; `mode` selects a variant; `images` '
       + 'are local reference image paths uploaded to the gateway (order matters; max 8); `videos` max 1 and '
@@ -1361,7 +1371,7 @@ export function apply(ctx, config) {
         return [{
           type: 'text',
           text: `视频任务 ${value.id} 已提交，当前状态 ${value.status}，进度 ${value.progress ?? 0}。`
-            + '请调用 wujie_video_status（可传 waitSeconds）继续查询，完成时会自动保存为本地文件。',
+            + '网关看门狗会在后台继续跟踪并自动回写画布结果，无需再次调用 wujie_video_status（也可主动查询进度）。',
         }]
       },
     },
@@ -1432,15 +1442,20 @@ export function apply(ctx, config) {
         throw new Error('无界画布网关接受了视频请求，但没有返回任务 id')
       }
       const onSnapshot = jobId
-        ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap)
+        ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap, { active: true, owner: 'foreground' })
         : undefined
       if (waitSeconds <= 0) {
-        if (jobId) await syncVideoJobSnapshot(base, settings, headers, jobId, snapshotOf(created, id))
-        return { ...snapshotOf(created, id), model, note: '任务已提交；请用 wujie_video_status 查询。' }
+        if (jobId) await syncVideoJobSnapshot(base, settings, headers, jobId, snapshotOf(created, id), { active: false })
+        return { ...snapshotOf(created, id), model, note: '任务已提交；画布任务由网关看门狗在后台跟踪，完成会自动回写结果，无需再次调用 wujie_video_status（也可主动查询）。' }
       }
       const snapshot = await waitForVideo(base, settings, headers, id, waitSeconds, exec.signal, onSnapshot)
       if (snapshot.model === undefined) snapshot.model = created?.model || model
-      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；请用 wujie_video_status 继续查询。'
+      if (!VIDEO_TERMINAL.has(snapshot.status)) {
+        // The blocking wait ended but the render is still alive: immediately
+        // hand the job to the supervisor instead of leaving it orphaned.
+        if (jobId) await agentUpdate(base, headers, jobId, { heartbeatAt: Date.now(), watchOwner: 'pending', watchdogPending: true })
+        snapshot.note = '仍在生成；网关看门狗会在后台继续跟踪并自动回写结果，无需再次调用 wujie_video_status（也可主动查询）。'
+      }
       return snapshot
     },
   })
@@ -1493,8 +1508,10 @@ export function apply(ctx, config) {
       const headers = await consentHeaders(base, settings, exec.signal)
       const existingJob = await agentFindByTask(base, headers, id)
       const jobId = existingJob?.id || null
+      const supervised = args._supervisor === true
+      const activeWatcher = waitSeconds > 0 || supervised
       const onSnapshot = jobId
-        ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap)
+        ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap, { active: activeWatcher, owner: supervised ? 'supervisor' : 'foreground' })
         : undefined
       let snapshot
       if (waitSeconds > 0) {
@@ -1503,7 +1520,12 @@ export function apply(ctx, config) {
         snapshot = await readVideoSnapshot(base, settings, headers, id, exec.signal)
         if (jobId) await onSnapshot(snapshot)
       }
-      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；可再次调用 wujie_video_status 查询（waitSeconds 最长 180）。'
+      if (jobId && !supervised && !VIDEO_TERMINAL.has(snapshot.status)) {
+        // A user-facing wait that returned while still running hands ownership
+        // to the background supervisor.
+        await agentUpdate(base, headers, jobId, { heartbeatAt: Date.now(), watchOwner: 'pending', watchdogPending: true })
+      }
+      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；网关看门狗已在后台继续跟踪并会自动回写结果，也可再次调用 wujie_video_status 主动查询（waitSeconds 最长 180）。'
       return snapshot
     },
   })

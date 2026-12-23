@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.5**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.6**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -23,7 +23,17 @@
 
 ### 边生成边暂停同步（防刷新）
 
-同步器每轮 tick 前先调用 `GET /api/plugins/canvas-agent/active`；只要网关还有未交付、排队或运行中的生成任务，就暂停全部同步（不推送、不拉取、不触发 `window.location.reload()`）。任务完成并交付后恢复同步，只把最终结果推送一次。2.0.5 起不再因为本地画布残留 loading 节点而暂停，避免另一标签页已交付任务后本地旧 loading 节点把同步永久锁住。生成中节点的 `title/stepProgress/预览字段` 在内容比较中也被忽略，避免进度更新触发对端刷新。
+同步器每轮 tick 前先调用 `GET /api/plugins/canvas-agent/active`；只要网关还有未交付、排队或运行中的生成任务，就暂停全部同步（不推送、不拉取、不触发 `window.location.reload()`）。任务完成并交付后恢复同步，只把最终结果推送一次。2.0.5 起不再因为本地画布残留 loading 节点而暂停，避免另一标签页已交付任务后本地旧 loading 节点把同步永久锁住。2.0.6 起视频任务还带有看门狗心跳：只有仍在负责跟踪该任务的主体的心跳新鲜时，`running` 任务才计入 `active`；失联孤儿不会再无限暂停同步。生成中节点的 `title/stepProgress/预览字段` 在内容比较中也被忽略，避免进度更新触发对端刷新。
+
+### 后台视频任务看门狗（2.0.6）
+
+- `wujie_generate_video`、`wujie_video_interpolate`、`wujie_video_upscale` 提交成功后即把 `taskId` 写入 `jobs.json`。`waitSeconds: 0` 或不传等待超时只表示本次调用不阻塞，**不再表示以后没人管任务**：任务会交给网关后台看门狗继续跟踪。
+- 看门狗每 2 秒扫描一次（最多并行轮询 2 个后端任务），通过 `wujie_video_status` 同一个状态/下载/回写链路更新 `progress/phase/step/totalSteps`，完成后自动下载视频、上传为画布媒体，将任务置为 `succeeded / progress=1 / phase=completed`，页面据此把 loading 节点就地替换成结果节点。
+- 前台等待（默认或显式 `waitSeconds > 0`）与看门狗通过 `watchOwner` / `heartbeatAt` 交接：前台等待正常轮询时保持心跳，看门狗不会重复抢占；等待超时返回后立即交棒给看门狗；若前台异常消失，心跳超过 8 秒未更新后由看门狗接管。
+- 网关任务已不存在（404）时任务以 `failed` + `backend_task_lost` 错误收尾；连续 8 次轮询异常以 `watchdog_unreachable` 收尾；超过 2 小时仍未完成以 `task_timeout` 收尾。终态结果仍由画布 overlay 拉取并显示错误节点，不再留下永久 `running` 与 `active>0`。
+- 插件停用/重载会清理旧计时器，重新启用后从 `jobs.json` 恢复 `watchOwner=supervisor` 或待接管的未完成任务，不依赖下一次工具调用。`wujie_video_status` 仍可用于主动查询进度；`wujie_video_cancel` 取消后看门狗会把 `cancelled` 写回画布任务。
+- 进度口径：只写网关真实返回的 `progress/phase/steps`。`/v1/videos/:id` 返回的 `steps` 存在时才显示/记录 `step/totalSteps`；像 RIFE 这样网关不提供步数的任务只记录整体数值进度，不伪造 `0/N→N/N`。
+- 并发保护：`wujie_generate_image`、`wujie_edit_image`、`wujie_generate_video`、`wujie_image_upscale`、`wujie_four_view`、`wujie_video_interpolate`、`wujie_video_upscale` 这些重工具共用插件网关的 FIFO 并发上限（默认 2 个在途，其余排队，请求取消会移出队列）；状态查询/取消/列表等轻量工具不受限制。看门狗轮询另有独立的并发上限 2。
 
 ### 画布同步（本地跨浏览器）
 
@@ -74,7 +84,7 @@
 - `POST /api/plugins/canvas-agent/jobs`、`GET /api/plugins/canvas-agent/jobs/:id`、`GET .../jobs/by-task/:taskId`
 - `POST /api/plugins/canvas-agent/jobs/:id/update`、`PUT .../jobs/:id/media/:index`、`GET .../jobs/:id/media/:index`
 - `POST /api/plugins/canvas-agent/poll`、`POST .../jobs/:id/ack`、`POST .../find-nodes-by-files`
-- `GET /api/plugins/canvas-agent/active` — 返回未交付/进行中任务数量，供同步暂停判断。
+- `GET /api/plugins/canvas-agent/active` — 返回仍有效（终端待交付，或运行中且心跳新鲜）的任务数量与列表，供同步暂停判断；同时附带 `supervisor` 看门狗运行状态（接管/完成/失败/超时/失联计数、在途轮询数与各任务状态）。任务 `publicJob` 新增 `heartbeatAt`、`watchOwner`、`watchdogPending` 诊断字段，旧客户端可忽略。
 
 同步接口（合并后仍保留原有 `/api/plugins/canvas-sync/*` 路径以兼容同步客户端与已打开页面）：
 
@@ -84,11 +94,13 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.5 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.6 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
-| `gateway/index.js` | 网关：任务队列路由、工具执行路由、活跃任务查询、合并的同步路由 |
+| `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
+| `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
 | `gateway/tool-runtime.js` | 基础 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
 | `gateway/toolkit-adapters.js` | 超分、图片/视频便捷工具包、LoRA 等 8 个适配工具的实现 |
+| `tests/video-supervisor.test.mjs` | 看门狗与并发器单元测试（`node --test tests/video-supervisor.test.mjs`；不随投稿包分发） |
 
 ## 外部调用
 
