@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.2**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.3**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -73,7 +73,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.2 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.3 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由、活跃任务查询、合并的同步路由 |
 | `gateway/tool-runtime.js` | 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
@@ -82,6 +82,18 @@
 
 - DSH 通过本仓库配套的 `dsh-wujie-canvas` 插件薄转发调用本插件工具。
 - 其他本地客户端（如 Pi Agent / 脚本）可以直接向 `/api/plugins/canvas-agent/tools/execute` 发送请求；记得从无界画布获取当前协议同意头。后续可在此基础上接入 MCP/HTTP 工具。
+
+## 权限与数据访问声明
+
+按无界画布投稿 skill 的清单约定填写：
+
+- `permissions.network: ["gateway"]`：只访问本机无界画布网关（工具执行通过 `http://127.0.0.1:<网关端口>` 的网关接口，由网关再调用本机 ComfyUI/工作流）；不访问外部网络，不直连 ComfyUI，不包含任何 API Key/token。
+- `permissions.secrets: "none"`：不读取、保存或回传密钥。
+- `permissions.storage: "plugin"` / `permissions.fs: "plugin"`：网关只为插件自身写入队列、素材、共享快照、Blob 和备份；落点在网关 `data/canvas-agent-data` 与 `data/canvas-agent-sync-data`，不在插件安装目录内，不改用户其他文件。停用/卸载保留这些数据以便重新启用后恢复。
+- `defaultEnabled: false`：按投稿指引第三方插件默认禁用；首次发现后是否启用由用户在插件页决定（本机手动启用状态不受影响）。
+- `contributes.canvasOverlays: ["canvas-agent-host"]`：客户端通过 `ctx.canvas.canvasOverlays.register` 注册的 overlay id；`contributes.routes` 列出实际挂载的 `/api/plugins/canvas-agent/*` 和兼容保留的 `/api/plugins/canvas-sync/*` 路由前缀（仅声明，实际挂载由网关入口 `apply` 完成）。
+- **浏览器本地存储（官方检查器 WARNING，不是运行时错误）**：客户端必须直接使用浏览器的 `localStorage`（同步版本标记、标签页 leader 锁、客户端 id）、`sessionStorage`（agent worker id）和画布同源 IndexedDB（读取/写回 `canvas_store`、`image_files`、`media_files`）才能同步现有画布数据；这些是画布原生数据格式所需，无法用 `ctx.canvas.storage` 的插件键值存储替代。官方 `check-plugin.mjs` 会对这些 `localStorage`/`sessionStorage` 直接访问报 14 条 WARNING，无 ERROR。
+- 画布页面内的生成节点只通过宿主公开的 `ctx.canvas.canvasOverlays`、原生节点 `host.addNode/updateNode/updateMetadata/uploadImage/uploadMedia/applyOps` API 写入；不使用宿主私有包或 `@/` 导入，不修改宿主核心文件。
 
 ## 许可
 
