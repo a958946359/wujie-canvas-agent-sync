@@ -1,0 +1,32 @@
+{
+  "id": "canvas-agent",
+  "name": "画布代理与同步",
+  "version": "2.0.2",
+  "kind": "feature",
+  "apiVersion": 1,
+  "author": {
+    "name": "灬麒麟"
+  },
+  "defaultEnabled": true,
+  "description": "无界画布的画布代理与双向同步插件：让助手/外部工具通过网关插件创建图片、图片编辑、视频生成任务，画布页面实时创建 loading 节点、更新进度并就地替换结果，画布未打开时任务保留、打开后自动补建并建立参考节点连线；同时同步本地不同浏览器（DSH 内嵌画布、Firefox、Chrome、Edge 等）之间的画布项目、节点连线与图片/视频素材。",
+  "engines": {
+    "canvas": ">=0.24",
+    "gateway": ">=0.24",
+    "comfyui": ">=0.47"
+  },
+  "client": {
+    "entry": "index.js",
+    "inject": ["canvas"]
+  },
+  "gateway": {
+    "entry": "gateway/index.js",
+    "inject": ["gateway"]
+  },
+  "contributes": {},
+  "permissions": {
+    "network": ["gateway"],
+    "secrets": "none",
+    "storage": "plugin",
+    "fs": "none"
+  }
+}
