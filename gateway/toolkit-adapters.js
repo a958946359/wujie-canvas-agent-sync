@@ -47,12 +47,12 @@ export function registerToolkitAdapters(ctx) {
     runFfmpeg, probeMedia, FOUR_VIEW_PROMPT,
   } = ctx
 
-  const publishLocalImages = async (base, headers, jobId, images, sourcePaths = []) => {
+  const publishLocalImages = async (base, headers, jobId, images) => {
     if (!jobId) return { canvasAgentJob: null, canvasNodesQueued: await queueCanvasImages(images) }
     const live = await agentPublishImages(base, settings, headers, jobId, images)
     if (!live) return { canvasAgentJob: null, canvasNodesQueued: await queueCanvasImages(images) }
     await agentUpdate(base, headers, jobId, {
-      resultFiles: [...new Set([...sourcePaths, ...images.map((image) => image.path)])],
+      resultFiles: images.map((image) => image.path),
     })
     return { canvasAgentJob: jobId, canvasNodesQueued: 0 }
   }
@@ -100,9 +100,7 @@ export function registerToolkitAdapters(ctx) {
     if (snapshot.status === 'completed') {
       const saved = await saveVideoContent(base, settings, headers, id, signal)
       if (jobId) {
-        await agentUpdate(base, headers, jobId, {
-          resultFiles: [...new Set([...sourcePaths, saved.path])],
-        })
+        await agentUpdate(base, headers, jobId, { resultFiles: [saved.path] })
       }
       return { ...snapshot, path: saved.path, canvasAgentJob: jobId || undefined, ...extra }
     }
@@ -291,7 +289,10 @@ export function registerToolkitAdapters(ctx) {
         await runFfmpeg(['-y', '-i', input, '-vf', `crop=${w}:${h}:${x}:${y}`, outPath('cropped')], 5 * 60 * 1000)
         outputs.push(await readOut(outPath('cropped')))
       } else if (op === 'scale') {
-        const scale = numberArg(args.scale, 'scale', { min: 0.05, max: 16 })
+        const scale = numberArg(args.scale, 'scale', { min: 0.05, max: 16, fallback: 1 })
+        if (args.scale === undefined && args.width === undefined && args.height === undefined) {
+          throw new Error('scale 操作需要提供 scale 或 width/height 其中至少一个')
+        }
         const w = args.width !== undefined ? Math.round(numberArg(args.width, 'width', { min: 2, max: 16384 })) : Math.round(info.width * scale)
         const h = args.height !== undefined ? Math.round(numberArg(args.height, 'height', { min: 2, max: 16384 })) : Math.round(info.height * scale)
         await runFfmpeg(['-y', '-i', input, '-vf', `scale=${w}:${h}:flags=lanczos`, outPath(`x${w}`)], 10 * 60 * 1000)
@@ -463,14 +464,18 @@ export function registerToolkitAdapters(ctx) {
         for (let c = 0; c < cols; c += 1) {
           const idx = r * cols + c
           if (idx < images.length) rowIds.push(`[g${idx}]`)
-          else rowIds.push(`color=c=white:s=${cellW}x${cellH}[e${r}${c}]`)
+          else {
+            const blank = `e${r}${c}`
+            filters.push(`color=c=white:s=${cellW}x${cellH}[${blank}]`)
+            rowIds.push(`[${blank}]`)
+          }
         }
         filters.push(`${rowIds.join('')}hstack=inputs=${cols}[row${r}]`)
         stackInputs.push(`[row${r}]`)
       }
       if (rows > 1) filters.push(`${stackInputs.join('')}vstack=inputs=${rows}[out]`)
       else filters.push(`${stackInputs[0]}null[out]`)
-      ff.push('-filter_complex', filters.join(';'), '-map', '[out]', file)
+      ff.push('-filter_complex', filters.join(';'), '-map', '[out]', '-frames:v', '1', file)
       await runFfmpeg(ff, 5 * 60 * 1000)
       const out = [await describeImage(file)]
       const base = await resolveGateway(settings, exec.signal)

@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-const loadToolRunner = () => import(`./tool-runtime.js?t=${Date.now()}`).then((mod) => mod.createWujieToolRunner);
 
 export const inject = ["gateway"];
 
@@ -116,6 +115,15 @@ function readRawBody(req, maxBytes) {
 export function apply(ctx) {
     ensureDirs();
     const router = ctx.gateway.createRouter();
+    // Load once per plugin (re)load; the cache-busting query is only for hot reloads,
+    // not for every request (which would leak ESM module instances in memory).
+    let toolRunnerFactoryPromise = null;
+    const loadToolRunner = () => {
+        if (!toolRunnerFactoryPromise) {
+            toolRunnerFactoryPromise = import(`./tool-runtime.js?t=${Date.now()}`).then((mod) => mod.createWujieToolRunner);
+        }
+        return toolRunnerFactoryPromise;
+    };
 
     router.post("/api/plugins/canvas-agent/jobs", (req, res) => {
         try {
