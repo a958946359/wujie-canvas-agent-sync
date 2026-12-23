@@ -23,6 +23,17 @@ const HEAVY_TOOL_NAMES = new Set([
     "wujie_image_upscale", "wujie_four_view", "wujie_video_interpolate", "wujie_video_upscale",
 ]);
 const HEAVY_TOOL_CONCURRENCY = 2;
+// Shared rules for any external agent discovering tools through GET /tools.
+// Kept identical in substance to the DSH host-side wujie-canvas-tools guidance
+// and documented in docs/AGENT_TOOLS.md.
+const AGENT_GUIDANCE = [
+    "Wujie Canvas tools (wujie_*) run through the gateway and its canvas-agent plugin.",
+    "- For model-based generation, call wujie_list_models then wujie_model_schema and pass only schema-defined params. Local input files must be absolute paths. Image generation/editing and video generation accept a top-level `loras` stack or `params.loras` (up to 10 {name, strength} entries from wujie_list_loras where supported).",
+    "- waitSeconds controls only how long this call waits. Async video jobs that return queued/running or outlive the wait are owned by the gateway watchdog: it keeps polling, writes progress and final media back to the canvas, and finishes without another tool call. wujie_video_status is optional inspection; wujie_video_cancel cancels by task id and the watchdog records the terminal state.",
+    "- Successful results include local output paths and are also published to the canvas as agent nodes. Failed/cancelled jobs are explicit errors, never success; retry by submitting a new task with a new id.",
+    "- Local processing tools depend on the machine running canvas-agent: wujie_image_transform and wujie_video_frame need both ffmpeg and ffprobe; wujie_video_reference_prepare needs ffmpeg only. Missing binaries fail only those local tools with a clear error; gateway/ComfyUI tools are unaffected.",
+    "- Video modes depend on the model: video-h3-ref2va-novdn needs mode \"reference\" with reference media or mode \"text\" for text-only. Missing references/modes or insufficient VRAM surface as errors. Video upscale accepts only workflows the gateway actually registers as upscale: default video-seedvr2-upscale, or video-relayvsr-2x when available; other IDs are rejected with not_upscale_workflow. RIFE interpolation may report numeric progress without step counts.",
+].join("\n");
 const TOOL_OUTPUT_DIR = path.resolve(__dirname, "..", "..", "..", "canvas-agent-data", "tool-outputs");
 const TOOL_WORKBENCH_ROOT = path.resolve(__dirname, "..", "..", "..", "..", "..");
 
@@ -481,7 +492,14 @@ export function apply(ctx) {
     router.get("/api/plugins/canvas-agent/tools", async (req, res) => {
         try {
             const runner = (await loadToolRunner())(toolRunnerConfig(req, {}));
-            return res.json({ ok: true, plugin: "canvas-agent", tools: runner.list() });
+            return res.json({
+                ok: true,
+                plugin: "canvas-agent",
+                schemaVersion: 1,
+                documentation: "docs/AGENT_TOOLS.md (repository), AGENT_TOOLS.md (ModelScope dataset)",
+                guidance: AGENT_GUIDANCE,
+                tools: runner.list(),
+            });
         } catch (error) {
             return res.status(500).json({ ok: false, error: error?.message || String(error) });
         }

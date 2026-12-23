@@ -93,6 +93,12 @@ const EXT_MIME = new Map([
 
 const VIDEO_TERMINAL = new Set(['completed', 'failed', 'cancelled'])
 const FOUR_VIEW_PROMPT = 'Convert the character in the image to a Character Sheet showing a face close-up, front full body, side full body and back full body views'
+const LORA_STACK_SCHEMA = {
+  type: 'array',
+  maxItems: 10,
+  items: { type: 'object', properties: { name: { type: 'string' }, strength: { type: 'number' } }, required: ['name'] },
+  description: 'Optional LoRA stack from wujie_list_loras, max 10; merged into params.loras. A stack already inside params.loras is also accepted.',
+}
 
 async function runFfmpeg(args, timeoutMs = 10 * 60 * 1000) {
   const candidates = [process.env.WUJIE_FFMPEG, 'ffmpeg'].filter(Boolean)
@@ -1039,6 +1045,7 @@ export function apply(ctx, config) {
         mode: { type: 'string', description: 'Optional workflow variant key from wujie_model_schema, e.g. "t2i".' },
         background: { type: 'string', description: 'Optional background, e.g. "transparent" when the workflow supports it.' },
         quality: { type: 'string', description: 'Optional quality keyword supported by the workflow.' },
+        loras: LORA_STACK_SCHEMA,
         params: {
           type: 'object',
           description: 'Optional workflow-specific parameters object from wujie_model_schema, e.g. {"seed":123,"steps":8,"cfg":1}.',
@@ -1167,6 +1174,7 @@ export function apply(ctx, config) {
         negative: { type: 'string', description: 'Optional negative prompt.' },
         size: { type: 'string', description: 'Optional output size "WIDTHxHEIGHT".' },
         n: { type: 'integer', minimum: 1, maximum: 15, description: 'Optional result count (default 1; some single-shot modes force 1).' },
+        loras: LORA_STACK_SCHEMA,
         params: {
           type: 'object',
           description: 'Optional workflow parameters (seed, steps, cfg, megapixels, etc.) from wujie_model_schema.',
@@ -1329,6 +1337,7 @@ export function apply(ctx, config) {
         ratio: { type: 'string', description: 'Optional aspect ratio pass-through, e.g. "16:9".' },
         resolution_name: { type: 'string', description: 'Optional resolution/quality name pass-through used by some video workflows.' },
         mode: { type: 'string', description: 'Optional workflow variant key from wujie_model_schema.' },
+        loras: LORA_STACK_SCHEMA,
         params: {
           type: 'object',
           description: 'Optional workflow parameters from wujie_model_schema, e.g. {"seed":123,"steps":8,"cfg":1}.',
@@ -1607,7 +1616,15 @@ export function createWujieToolRunner(config = {}) {
   return {
     names: [...tools.keys()],
     list() {
-      return [...tools.values()].map((tool) => ({ name: tool.name, description: tool.description || "", timeoutMs: tool.timeoutMs || 0 }))
+      return [...tools.values()].map((tool) => ({
+        name: tool.name,
+        description: tool.description || "",
+        timeoutMs: tool.timeoutMs || 0,
+        // Expose the same argument contract the DSH adapter receives so other
+        // agents can build valid calls from GET /tools without reading source.
+        parameters: tool.parameters || { type: 'object', properties: {} },
+        ...(tool.output && tool.output.schema ? { outputSchema: tool.output.schema } : {}),
+      }))
     },
     async execute(name, args = {}, signal) {
       const tool = tools.get(name)

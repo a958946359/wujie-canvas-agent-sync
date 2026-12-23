@@ -1,6 +1,6 @@
 export const id = "canvas-agent";
 export const name = "画布代理与同步";
-export const version = "2.0.8";
+export const version = "2.0.9";
 export const inject = ["canvas"];
 
 const POLL_MS = 650;

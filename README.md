@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.8**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.9**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -77,7 +77,7 @@
 
 工具执行接口（需要无界画布协议同意头，如 `x-canvas-agreement-version`、`x-canvas-agreement-sha256`、`x-canvas-client-id`）：
 
-- `GET /api/plugins/canvas-agent/tools` — 列出 15 个工具名称/描述。
+- `GET /api/plugins/canvas-agent/tools` — 列出 15 个工具，除名称/描述/`timeoutMs` 外返回每个工具的完整 `parameters` JSON Schema、可用时的 `outputSchema`，以及顶层 `guidance` 公共调用规则（等待/看门狗、结果回写、LoRA、ffmpeg 依赖、模型模式/超分限制）；面向 DSH 之外 Agent 的手册见 [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md)。
 - `POST /api/plugins/canvas-agent/tools/execute` — body `{ tool, args, settings? }`，返回 `{ ok: true, tool, result }`；`settings` 可含 `outputDir`、`workbenchRoot`、`requestTimeoutMs`、`downloadTimeoutMs`、`pollIntervalMs`。
 
 任务队列接口：
@@ -95,18 +95,19 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.8 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.9 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
 | `gateway/tool-runtime.js` | 基础 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
 | `gateway/toolkit-adapters.js` | 超分、图片/视频便捷工具包、LoRA 等 8 个适配工具的实现 |
 | `tests/video-supervisor.test.mjs` | 看门狗与并发器单元测试（`node --test tests/video-supervisor.test.mjs`；不随投稿包分发） |
+| `docs/AGENT_TOOLS.md` | 面向 DSH 之外 Agent/脚本的工具手册：发现调用、公共 guidance、15 个工具参数/返回/依赖与示例（不随投稿包分发，同步到魔搭数据集） |
 
 ## 外部调用
 
 - DSH 通过本仓库配套的 `dsh-wujie-canvas` 插件薄转发调用本插件工具。
-- 其他本地客户端（如 Pi Agent / 脚本）可以直接向 `/api/plugins/canvas-agent/tools/execute` 发送请求；记得从无界画布获取当前协议同意头。后续可在此基础上接入 MCP/HTTP 工具。
+- 其他本地客户端（如 Pi Agent / 脚本）可以先 `GET /api/plugins/canvas-agent/tools` 读取 `guidance` 与各工具 `parameters` schema（手册见 [`docs/AGENT_TOOLS.md`](docs/AGENT_TOOLS.md)），再向 `/api/plugins/canvas-agent/tools/execute` 发送请求；记得从无界画布获取当前协议同意头。后续可在此基础上接入 MCP/HTTP 工具。
 
 ## 权限与数据访问声明
 
