@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createWujieToolRunner } from "./tool-runtime.js";
+const loadToolRunner = () => import(`./tool-runtime.js?t=${Date.now()}`).then((mod) => mod.createWujieToolRunner);
 
 export const inject = ["gateway"];
 
@@ -384,9 +384,9 @@ export function apply(ctx) {
         };
     }
 
-    router.get("/api/plugins/canvas-agent/tools", (req, res) => {
+    router.get("/api/plugins/canvas-agent/tools", async (req, res) => {
         try {
-            const runner = createWujieToolRunner(toolRunnerConfig(req, {}));
+            const runner = (await loadToolRunner())(toolRunnerConfig(req, {}));
             return res.json({ ok: true, plugin: "canvas-agent", tools: runner.list() });
         } catch (error) {
             return res.status(500).json({ ok: false, error: error?.message || String(error) });
@@ -405,7 +405,7 @@ export function apply(ctx) {
         res.on("close", abortOnDisconnect);
         req.on("aborted", abortOnDisconnect);
         try {
-            const runner = createWujieToolRunner(toolRunnerConfig(req, body));
+            const runner = (await loadToolRunner())(toolRunnerConfig(req, body));
             if (!runner.names.includes(toolName)) {
                 return res.status(400).json({ ok: false, error: "未知的画布工具：" + toolName, code: "UNKNOWN_TOOL" });
             }

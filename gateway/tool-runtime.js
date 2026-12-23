@@ -29,6 +29,11 @@ import { readFileSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+const { registerToolkitAdapters } = await import(`./toolkit-adapters.js?t=${Date.now()}`)
+
+const execFileAsync = promisify(execFile)
 
 export const name = 'wujie-bridge'
 
@@ -87,6 +92,37 @@ const EXT_MIME = new Map([
 ])
 
 const VIDEO_TERMINAL = new Set(['completed', 'failed', 'cancelled'])
+const FOUR_VIEW_PROMPT = 'Convert the character in the image to a Character Sheet showing a face close-up, front full body, side full body and back full body views'
+
+async function runFfmpeg(args, timeoutMs = 10 * 60 * 1000) {
+  const candidates = [process.env.WUJIE_FFMPEG, 'ffmpeg'].filter(Boolean)
+  let lastError = null
+  for (const bin of candidates) {
+    try {
+      const { stderr } = await execFileAsync(bin, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
+      return stderr || ''
+    } catch (error) {
+      lastError = error
+      if (error?.code === 'ENOENT') continue
+      throw new Error(`ffmpeg 执行失败：${String(error?.stderr || error?.message || error).slice(-400)}`)
+    }
+  }
+  throw new Error(`未找到 ffmpeg，无法执行本地图像/视频处理（${lastError?.message || 'ENOENT'}）`)
+}
+
+async function probeMedia(path) {
+  let output = ''
+  try {
+    const { stdout } = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height,duration:format=duration', '-of', 'json', path], { timeout: 20000, maxBuffer: 2 * 1024 * 1024, windowsHide: true })
+    output = stdout
+  } catch (error) {
+    throw new Error(`读取媒体信息失败：${String(error?.stderr || error?.message || error).slice(-300)}`)
+  }
+  const parsed = JSON.parse(output)
+  const stream = (parsed.streams || []).find((item) => item.width && item.height) || {}
+  const duration = Number(parsed.format?.duration || stream.duration) || 0
+  return { width: Number(stream.width) || 0, height: Number(stream.height) || 0, duration }
+}
 
 const IMAGE_PATH_HINT = '本地文件绝对路径（或相对 DSH 进程工作目录的路径）'
 
@@ -1052,7 +1088,10 @@ export function apply(ctx, config) {
       const quality = textArg(args.quality, 'quality', { required: false, max: 100 })
       if (quality !== undefined) body.quality = quality
       const params = objectArg(args.params, 'params')
-      if (params !== undefined) body.params = params
+      const requestParams = Array.isArray(args.loras) && args.loras.length > 0
+        ? { ...(params || {}), loras: args.loras }
+        : params
+      if (requestParams !== undefined) body.params = requestParams
 
       const base = await resolveGateway(settings, exec.signal)
       const headers = await consentHeaders(base, settings, exec.signal)
@@ -1166,6 +1205,9 @@ export function apply(ctx, config) {
       const files = await localFilesArg(args.images, 'images', { max: 8 })
       if (files.length === 0) throw new Error('缺少参考图：参数 `images` 至少需要一个本地图片路径')
       const params = objectArg(args.params, 'params')
+      const requestParams = Array.isArray(args.loras) && args.loras.length > 0
+        ? { ...(params || {}), loras: args.loras }
+        : params
       const negative = textArg(args.negative, 'negative', { required: false })
       const size = sizeArg(args.size)
       const count = integerArg(args.n, 'n', { min: 1, max: 15 })
@@ -1195,7 +1237,7 @@ export function apply(ctx, config) {
       if (negative !== undefined) form.append('negative', negative)
       if (size !== undefined) form.append('size', size)
       if (count !== undefined) form.append('n', String(count))
-      if (params !== undefined) form.append('params', JSON.stringify(params))
+      if (requestParams !== undefined) form.append('params', JSON.stringify(requestParams))
       for (const file of files) await addFileToForm(form, 'image', file, exec.signal)
 
       const sourceNodeIds = await agentFindNodeIdsForFiles(base, headers, files)
@@ -1205,7 +1247,7 @@ export function apply(ctx, config) {
         prompt,
         model,
         mode: mode || '',
-        params: params || {},
+        params: requestParams || {},
         sourceNodeIds,
         expectedCount: count || 1,
       }, exec.signal)
@@ -1332,6 +1374,7 @@ export function apply(ctx, config) {
       const audios = await localFilesArg(args.audios, 'audios', { max: 2 })
       const params = objectArg(args.params, 'params')
       const mergedParams = { ...(params || {}) }
+      if (Array.isArray(args.loras) && args.loras.length > 0) mergedParams.loras = args.loras
       if (args.interpolation !== undefined) {
         if (!['off', '2x', '3x'].includes(args.interpolation)) throw new Error('参数 `interpolation` 只能是 "off"、"2x" 或 "3x"')
         mergedParams.interpolation = args.interpolation
@@ -1515,6 +1558,17 @@ export function apply(ctx, config) {
       if (existingJob?.id) await syncVideoJobSnapshot(base, settings, headers, existingJob.id, result)
       return result
     },
+  })
+
+  registerToolkitAdapters({
+    register, settings,
+    textArg, integerArg, objectArg, sizeArg, waitSecondsArg,
+    localFilesArg, addFileToForm, downloadResult, saveImagePayload,
+    saveVideoContent, waitForVideo, snapshotOf, VIDEO_TERMINAL,
+    requestJson, fetchOrThrow, consentHeaders, resolveGateway, trimmedBase,
+    agentCreate, agentUpdate, agentFindNodeIdsForFiles, agentPublishImages,
+    agentUploadMedia, syncVideoJobSnapshot, agentJobTitle, queueCanvasImages,
+    runFfmpeg, probeMedia, FOUR_VIEW_PROMPT,
   })
 }
 
