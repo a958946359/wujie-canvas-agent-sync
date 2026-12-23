@@ -1,12 +1,16 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.3**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.0.5**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
 1. **画布代理执行器**：让助手或外部工具通过网关队列创建生图/图片编辑/视频任务；画布打开项目时由页面内的 overlay 直接创建 loading 节点、实时更新进度、生成完成就地替换为结果节点，并为图片参考/编辑/视频参考自动建立来源节点连线；画布没打开时任务保留，打开任意画布项目后自动补建。
 2. **画布双向同步**：本地不同浏览器（DSH 内嵌画布、Firefox、Chrome、Edge 等）各自读写本机 IndexedDB，通过网关共享快照和 Blob 素材库对齐版本，同步画布项目、节点、连线以及图片/视频素材。
-3. **工具执行网关**：内置 `wujie_list_models`、`wujie_model_schema`、`wujie_generate_image`、`wujie_edit_image`、`wujie_generate_video`、`wujie_video_status`、`wujie_video_cancel` 的实际执行逻辑，供 DSH 薄桥或任意本地调用方使用。
+3. **工具执行网关**：内置 15 个 `wujie_*` 工具的实际执行逻辑，供 DSH 薄桥或任意本地调用方使用：
+   - 基础生成：`wujie_list_models`、`wujie_model_schema`、`wujie_generate_image`、`wujie_edit_image`、`wujie_generate_video`、`wujie_video_status`、`wujie_video_cancel`
+   - 超分与 LoRA：`wujie_image_upscale`、`wujie_video_upscale`、`wujie_list_loras`（生成工具支持 `params.loras` 或顶层 `loras`，最多 10 个）
+   - 图片工具包：`wujie_four_view`、`wujie_image_transform`（rotate/crop/scale/split）
+   - 视频工具包：`wujie_video_interpolate`、`wujie_video_frame`、`wujie_video_reference_prepare`
 
 ## 功能说明
 
@@ -19,7 +23,7 @@
 
 ### 边生成边暂停同步（防刷新）
 
-同步器每轮 tick 前先调用 `GET /api/plugins/canvas-agent/active`；只要网关还有未交付、排队或运行中的生成任务，或者本地画布快照里还有 `metadata.agentJobId` 且状态为 `loading/queued/running` 的节点，就暂停全部同步（不推送、不拉取、不触发 `window.location.reload()`）。任务完成并交付后恢复同步，只把最终结果推送一次。生成中节点的 `title/stepProgress/预览字段` 在内容比较中也被忽略，避免进度更新触发对端刷新。
+同步器每轮 tick 前先调用 `GET /api/plugins/canvas-agent/active`；只要网关还有未交付、排队或运行中的生成任务，就暂停全部同步（不推送、不拉取、不触发 `window.location.reload()`）。任务完成并交付后恢复同步，只把最终结果推送一次。2.0.5 起不再因为本地画布残留 loading 节点而暂停，避免另一标签页已交付任务后本地旧 loading 节点把同步永久锁住。生成中节点的 `title/stepProgress/预览字段` 在内容比较中也被忽略，避免进度更新触发对端刷新。
 
 ### 画布同步（本地跨浏览器）
 
@@ -55,7 +59,7 @@
 
 工具执行接口（需要无界画布协议同意头，如 `x-canvas-agreement-version`、`x-canvas-agreement-sha256`、`x-canvas-client-id`）：
 
-- `GET /api/plugins/canvas-agent/tools` — 列出 7 个工具名称/描述。
+- `GET /api/plugins/canvas-agent/tools` — 列出 15 个工具名称/描述。
 - `POST /api/plugins/canvas-agent/tools/execute` — body `{ tool, args, settings? }`，返回 `{ ok: true, tool, result }`；`settings` 可含 `outputDir`、`workbenchRoot`、`requestTimeoutMs`、`downloadTimeoutMs`、`pollIntervalMs`。
 
 任务队列接口：
@@ -73,10 +77,11 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.3 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.0.5 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由、活跃任务查询、合并的同步路由 |
-| `gateway/tool-runtime.js` | 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
+| `gateway/tool-runtime.js` | 基础 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
+| `gateway/toolkit-adapters.js` | 超分、图片/视频便捷工具包、LoRA 等 8 个适配工具的实现 |
 
 ## 外部调用
 
