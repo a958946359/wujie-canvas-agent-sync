@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.0**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.1**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -97,7 +97,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.0 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.1 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
@@ -121,9 +121,9 @@
 - `permissions.storage: "plugin"` / `permissions.fs: "plugin"`：网关只为插件自身写入队列、素材、共享快照、Blob 和备份；落点在网关 `data/canvas-agent-data` 与 `data/canvas-agent-sync-data`，不在插件安装目录内，不改用户其他文件。停用/卸载保留这些数据以便重新启用后恢复。
 - `defaultEnabled: false`：按投稿指引第三方插件默认禁用；首次发现后是否启用由用户在插件页决定（本机手动启用状态不受影响）。
 - `contributes.canvasOverlays: ["canvas-agent-host"]`：客户端通过 `ctx.canvas.canvasOverlays.register` 注册的 overlay id；`contributes.routes` 列出实际挂载的 `/api/plugins/canvas-agent/*` 和兼容保留的 `/api/plugins/canvas-sync/*` 路由前缀（仅声明，实际挂载由网关入口 `apply` 完成）。
-- **官方检查器 WARNING（共 15 条，均不是运行时错误，无 ERROR）**：
+- **官方检查器 WARNING（共 16 条，均不是运行时错误，无 ERROR）**：
   - 14 条来自浏览器本地存储：客户端必须直接使用浏览器的 `localStorage`（同步版本标记、标签页 leader 锁、客户端 id）、`sessionStorage`（agent worker id）和画布同源 IndexedDB（读取/写回 `canvas_store`、`image_files`、`media_files`）才能同步现有画布数据；这些是画布原生数据格式所需，无法用 `ctx.canvas.storage` 的插件键值存储替代。
-  - 1 条来自 `gateway/tool-runtime.js` 的 `process.env.WUJIE_FFMPEG` 读取（`reads process.env; use host services`）：仅用于可选覆盖本地 `ffmpeg` 可执行文件路径，不读取、不保存任何 API Key/token/密钥。
+  - 2 条来自 `gateway/tool-runtime.js` 的 `process.env.WUJIE_FFMPEG`、`process.env.WUJIE_FFPROBE` 读取（`reads process.env; use host services`）：仅用于可选覆盖本地 `ffmpeg`/`ffprobe` 可执行文件路径，不读取、不保存任何 API Key/token/密钥。
 - 画布页面内的生成节点只通过宿主公开的 `ctx.canvas.canvasOverlays`、原生节点 `host.addNode/updateNode/updateMetadata/uploadImage/uploadMedia/applyOps` API 写入；不使用宿主私有包或 `@/` 导入，不修改宿主核心文件。
 
 ## 许可

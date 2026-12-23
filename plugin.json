@@ -1,7 +1,7 @@
 {
   "id": "canvas-agent",
   "name": "画布代理与同步",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "kind": "feature",
   "apiVersion": 1,
   "author": {
