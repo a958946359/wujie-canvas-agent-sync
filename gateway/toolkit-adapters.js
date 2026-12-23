@@ -366,13 +366,13 @@ export function registerToolkitAdapters(ctx) {
   // ---- wujie_video_upscale -----------------------------------------------
   register({
     name: 'wujie_video_upscale',
-    description: '视频超分放大：可用 video-seedvr2-upscale / video-esrgan_2x / video-relayvsr-2x，复用 /v1/videos/upscale 接口，按显存自动收敛参数。',
+    description: '视频超分放大，复用 /v1/videos/upscale 接口，按显存自动收敛参数。默认 video-seedvr2-upscale；也支持网关注册为 upscale 类的模型，例如 video-relayvsr-2x。模型必须由网关标记为超分工作流，否则网关会返回 not_upscale_workflow。',
     parameters: {
       type: 'object',
       required: ['video'],
       properties: {
         video: { type: 'string', description: '输入视频本地绝对路径' },
-        model: { type: 'string', description: '超分工作流 id，默认 video-seedvr2-upscale' },
+        model: { type: 'string', description: '网关注册为超分类别的视频工作流 id；默认 video-seedvr2-upscale，亦可选 video-relayvsr-2x（以当前网关实际可用列表为准）' },
         params: { type: 'object', description: '工作流参数，如 resolution/detail/seed/batch_size' },
         waitSeconds: { type: 'number', description: '等待完成秒数，默认 180' },
       },
