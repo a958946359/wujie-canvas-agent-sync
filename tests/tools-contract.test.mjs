@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createWujieToolRunner, ffprobeCandidates } from '../gateway/tool-runtime.js'
 
 // This map is the public contract. The DSH bridge keeps its own test with the
@@ -72,4 +73,23 @@ test('ffprobe resolution prefers explicit override, then ffmpeg sibling, then PA
     '/custom/ffprobe', '/opt/ffmpeg/bin/ffprobe', 'ffprobe',
   ])
   assert.deepEqual(ffprobeCandidates({ WUJIE_FFMPEG: 'ffmpeg', WUJIE_FFPROBE: 'ffprobe' }, 'linux'), ['ffprobe'])
+})
+
+test('marketplace gateway modules use static ESM imports only (no computed dynamic import)', () => {
+  // The marketplace scanner hard-blocks dynamic import(), including cache-busting
+  // template literals. Keep the runtime graph statically analyzable.
+  const files = [
+    '../gateway/index.js',
+    '../gateway/tool-runtime.js',
+    '../gateway/toolkit-adapters.js',
+    '../gateway/video-supervisor.js',
+  ]
+  for (const relative of files) {
+    const source = readFileSync(new URL(relative, import.meta.url), 'utf8')
+    assert.equal(/\bimport\s*\(/.test(source), false, `${relative} must not contain dynamic import()`)
+  }
+  const gateway = readFileSync(new URL('../gateway/index.js', import.meta.url), 'utf8')
+  const runtime = readFileSync(new URL('../gateway/tool-runtime.js', import.meta.url), 'utf8')
+  assert.match(gateway, /import \{ createWujieToolRunner \} from "\.\/tool-runtime\.js";/)
+  assert.match(runtime, /import \{ registerToolkitAdapters \} from '\.\/toolkit-adapters\.js'/)
 })

@@ -1,6 +1,6 @@
 # canvas-agent Agent 工具手册
 
-面向 **DSH 以外的 Agent、脚本与其他调用方**。DSH 内置 Agent 由 `dsh-wujie-canvas` 插件的系统提示直接提供同等规则；本文件与网关 `GET /api/plugins/canvas-agent/tools` 的 `guidance` 保持同步。版本基线：**canvas-agent 2.1.1**。
+面向 **DSH 以外的 Agent、脚本与其他调用方**。DSH 内置 Agent 由 `dsh-wujie-canvas` 插件的系统提示直接提供同等规则；本文件与网关 `GET /api/plugins/canvas-agent/tools` 的 `guidance` 保持同步。版本基线：**canvas-agent 2.1.2**。
 
 ## 1. 如何发现与调用
 

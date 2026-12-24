@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLimiter, createVideoSupervisor, isJobLive } from "./video-supervisor.js";
+import { createWujieToolRunner } from "./tool-runtime.js";
 
 export const inject = ["gateway"];
 
@@ -138,15 +139,10 @@ function readRawBody(req, maxBytes) {
 export function apply(ctx) {
     ensureDirs();
     const router = ctx.gateway.createRouter();
-    // Load once per plugin (re)load; the cache-busting query is only for hot reloads,
-    // not for every request (which would leak ESM module instances in memory).
-    let toolRunnerFactoryPromise = null;
-    const loadToolRunner = () => {
-        if (!toolRunnerFactoryPromise) {
-            toolRunnerFactoryPromise = import(`./tool-runtime.js?t=${Date.now()}`).then((mod) => mod.createWujieToolRunner);
-        }
-        return toolRunnerFactoryPromise;
-    };
+    // Static ESM import only: marketplace security scanning rejects computed
+    // dynamic imports. Tool runtime code is reloaded when the gateway process
+    // reloads; the plugin entry itself is still reloadable by the host.
+    const loadToolRunner = () => createWujieToolRunner;
     const heavyToolLimiter = createLimiter(HEAVY_TOOL_CONCURRENCY);
     // The supervisor polls through the plugin's own public tool runner. It
     // needs the gateway's listening origin; capture it from any plugin request

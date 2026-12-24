@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.1**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.2**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -97,14 +97,14 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.1 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.2 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
 | `gateway/tool-runtime.js` | 基础 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
 | `gateway/toolkit-adapters.js` | 超分、图片/视频便捷工具包、LoRA 等 8 个适配工具的实现 |
 | `tests/video-supervisor.test.mjs` | 看门狗与并发器单元测试（不随投稿包分发） |
-| `tests/tools-contract.test.mjs` | 15 个工具的公开契约、LoRA/输出 schema 与 ffprobe 发现顺序测试（`node --test tests/*.test.mjs`；不随投稿包分发） |
+| `tests/tools-contract.test.mjs` | 15 个工具的公开契约、LoRA/输出 schema、ffprobe 发现顺序及纯静态 ESM 导入守卫（`node --test tests/*.test.mjs`；不随投稿包分发） |
 | `docs/AGENT_TOOLS.md` | 面向 DSH 之外 Agent/脚本的工具手册：发现调用、公共 guidance、15 个工具参数/返回/依赖与示例（不随投稿包分发，同步到魔搭数据集） |
 
 ## 外部调用

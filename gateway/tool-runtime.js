@@ -31,7 +31,7 @@ import { basename, dirname, extname, join, posix, resolve as resolvePath } from 
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-const { registerToolkitAdapters } = await import(`./toolkit-adapters.js?t=${Date.now()}`)
+import { registerToolkitAdapters } from './toolkit-adapters.js'
 
 const execFileAsync = promisify(execFile)
 
