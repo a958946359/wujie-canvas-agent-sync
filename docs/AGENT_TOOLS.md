@@ -1,6 +1,6 @@
 # canvas-agent Agent 工具手册
 
-面向 **DSH 以外的 Agent、脚本与其他调用方**。DSH 内置 Agent 由 `dsh-wujie-canvas` 插件的系统提示直接提供同等规则；本文件与网关 `GET /api/plugins/canvas-agent/tools` 的 `guidance` 保持同步。版本基线：**canvas-agent 2.1.3**。
+面向 **DSH 以外的 Agent、脚本与其他调用方**。DSH 内置 Agent 由 `dsh-wujie-canvas` 插件的系统提示直接提供同等规则；本文件与网关 `GET /api/plugins/canvas-agent/tools` 的 `guidance` 保持同步。版本基线：**canvas-agent 2.1.4**。
 
 > **部署/升级提示**：2.1.2 起网关运行时使用普通静态 ESM 导入（不再用时间戳动态 `import()` 绕过缓存）。升级插件文件后请重启一次无界网关/工作台，确保同一 Node 进程不继续使用旧的 `tool-runtime.js`/`toolkit-adapters.js` 模块缓存；此缓存只影响插件代码版本，不影响画布数据同步与持久化。
 

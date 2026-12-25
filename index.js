@@ -1,6 +1,6 @@
 export const id = "canvas-agent";
 export const name = "画布代理与同步";
-export const version = "2.1.3";
+export const version = "2.1.4";
 export const inject = ["canvas"];
 
 const POLL_MS = 650;
@@ -574,20 +574,57 @@ function installCanvasSync(ctx) {
         return out;
     }
 
-    function openDb() {
+    // 修复：已有数据库缺少素材仓库时，旧实现不会再触发 onupgradeneeded。
+    // 先以当前版本打开；如缺少 image_files/media_files 等仓库，关闭连接后提升版本补建，保留原有 app_state。
+    const REQUIRED_STORES = ["app_state", "image_files", "image_previews", "media_files"];
+    function openDbAtVersion(version) {
         return new Promise((resolve, reject) => {
-            const request = indexedDB.open(DB_NAME);
+            let settled = false;
+            const request = version === undefined ? indexedDB.open(DB_NAME) : indexedDB.open(DB_NAME, version);
             request.onupgradeneeded = () => {
                 const db = request.result;
-                for (const store of ["app_state", "image_files", "image_previews", "media_files"]) {
+                for (const store of REQUIRED_STORES) {
                     if (!db.objectStoreNames.contains(store)) db.createObjectStore(store);
                 }
             };
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error || new Error("打开画布数据库失败"));
+            const timer = version === undefined ? null : setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                reject(new Error("升级画布数据库超时：仍有其他连接未关闭"));
+            }, 8000);
+            request.onblocked = () => {
+                warn("等待其他画布连接关闭以升级数据库…");
+            };
+            request.onsuccess = () => {
+                if (timer) clearTimeout(timer);
+                const db = request.result;
+                if (settled) {
+                    try { db.close(); } catch (error) { /* ignore */ }
+                    return;
+                }
+                settled = true;
+                db.onversionchange = () => {
+                    try { db.close(); } catch (error) { /* ignore */ }
+                };
+                resolve(db);
+            };
+            request.onerror = () => {
+                if (timer) clearTimeout(timer);
+                if (settled) return;
+                settled = true;
+                reject(request.error || new Error("打开画布数据库失败"));
+            };
         });
     }
-
+    async function openDb() {
+        const db = await openDbAtVersion();
+        const missing = REQUIRED_STORES.filter((store) => !db.objectStoreNames.contains(store));
+        if (!missing.length) return db;
+        const nextVersion = db.version + 1;
+        db.close();
+        log("补建画布素材仓库:", missing.join(", "), "数据库版本", db.version, "->", nextVersion);
+        return openDbAtVersion(nextVersion);
+    }
     function idbGet(db, store, key) {
         if (!db.objectStoreNames.contains(store)) return Promise.resolve(undefined);
         return new Promise((resolve, reject) => {

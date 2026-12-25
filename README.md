@@ -1,6 +1,6 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.3**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.4**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
@@ -42,6 +42,7 @@
 - 支持项目/节点/连线及 `image_files`、`media_files` 素材的合并、去重、版本冲突重试；拉取/合并前自动保存备份到 `canvas-agent-sync-data/backups/`。
 - 同一浏览器多个标签用 leader 锁选出同步窗口；不同浏览器各自作为独立客户端同步，适合 DSH 内嵌画布和 Firefox/Chrome/Edge 同时使用。
 - 拉取远端改动时沿用画布重载机制；生成任务期间不会触发同步重载。
+- **2.1.4 · 已有数据库自动补建素材仓库**：修复使用全新浏览器配置（尤其是 Kano 内嵌 WebView）时，本地 IndexedDB 已存在但只有 `app_state`、缺少 `image_files` / `media_files` / `image_previews` 时同步一直卡在拉取重试的问题。同步器打开现有数据库后会检查必需的对象仓库，发现缺失就关闭连接、提升数据库版本并只补建缺失仓库，保留已有画布数据；升级最多等待 8 秒，避免被其他旧连接无限阻塞。
 
 ## 安装与启用
 
@@ -103,7 +104,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.3 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.4 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
