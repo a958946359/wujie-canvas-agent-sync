@@ -1,16 +1,23 @@
 # wujie-canvas-agent-sync（画布代理与同步）
 
-无界画布（Infinite Canvas）合并版插件：**画布代理执行器 + 画布同步**。版本 **2.1.4**，插件 id 为 `canvas-agent`。
+无界画布（Infinite Canvas）合并版插件：**内置创作助手 + 画布代理执行器 + 画布同步**。版本 **2.6.1**，插件 id 为 `canvas-agent`。
 
 一个插件同时提供：
 
-1. **画布代理执行器**：让助手或外部工具通过网关队列创建生图/图片编辑/视频任务；画布打开项目时由页面内的 overlay 直接创建 loading 节点、实时更新进度、生成完成就地替换为结果节点，并为图片参考/编辑/视频参考自动建立来源节点连线；画布没打开时任务保留，打开任意画布项目后自动补建。
+1. **画布代理执行器**：让 DSH 等外部工具通过网关队列创建生图/图片编辑/视频任务；画布打开项目时由页面内的 overlay 直接创建 loading 节点、实时更新进度、生成完成就地替换为结果节点，并为图片参考/编辑/视频参考自动建立来源节点连线；画布没打开时任务保留，打开任意画布项目后自动补建。内置创作助手（2.6.0+）在页面内直接走画布原生生成流程，不经过这个离线队列。
 2. **画布双向同步**：本地不同浏览器（DSH 内嵌画布、Firefox、Chrome、Edge 等）各自读写本机 IndexedDB，通过网关共享快照和 Blob 素材库对齐版本，同步画布项目、节点、连线以及图片/视频素材。
 3. **工具执行网关**：内置 15 个 `wujie_*` 工具的实际执行逻辑，供 DSH 薄桥或任意本地调用方使用：
    - 基础生成：`wujie_list_models`、`wujie_model_schema`、`wujie_generate_image`、`wujie_edit_image`、`wujie_generate_video`、`wujie_video_status`、`wujie_video_cancel`
    - 超分与 LoRA：`wujie_image_upscale`、`wujie_video_upscale`、`wujie_list_loras`（生成工具支持 `params.loras` 或顶层 `loras`，最多 10 个）
    - 图片工具包：`wujie_four_view`、`wujie_image_transform`（rotate/crop/scale/split）
    - 视频工具包：`wujie_video_interpolate`、`wujie_video_frame`、`wujie_video_reference_prepare`
+
+4. **内置创作助手（2.2.0 起，2.2.1 修复入口点击，2.3.x 接入 DSH 模型，2.4.x 缩略图引用）**：画布右下角由插件提供浮动入口，打开为画布内全高侧边窗口；旧版画布自带的 AI 助手入口由插件样式隐藏。**在 DSH 内嵌画布中**，助手自动检测 DSH 桥接接口并直接使用 DSH 的模型（包含 WorkBuddy 账号池），无需填写 Base URL、API Key 或模型名；2.3.1 起可在输入框右下角直接选择 DSH 模型列表中的模型，默认仍可跟随 DSH 默认模型（选择只影响画布助手，不改 DSH 全局默认）；2.3.2 修复在助手面板或模型列表上滚轮滚动会缩放画布的问题，面板自身滚动保持正常；2.4.1 起点击 `@ 引用` 直接进入画布点选模式，直接点击画布上的图片/视频/文本节点即可引用，可连续点击多个节点累积引用（重复点击已引用节点不会重复添加），点「完成」、再点 `@ 引用`、按 Esc 或右键结束点选；`@ 引用` 右侧的 `▾` 小箭头可打开两列缩略图卡片列表（图片缩略图、视频首帧或视频预览、标题）选择引用；2.4.2 统一 `@ 引用` 分段按钮、箭头和 `/ 技能` 的高度与基线；2.4.3 在欢迎页和标题栏增加「整理画布」入口，点击后直接按网格整理当前项目所有节点（只移动位置，不改内容、尺寸或连线），无需模型参与；2.4.4 点选技能（欢迎页卡片或 `/ 技能` 菜单）后不再直接发送，而是在输入框内显示该技能对应的介绍和引导占位文字，并自动聚焦输入框，输入内容后再发送；2.4.5 按公开 skill 方法升级六个创作技能（短片剧本、导演分镜、H3 提示词、文生图、图生视频、改图），并移除暂不可靠的「视频拆解」（待接入真实视频帧/音频读取后再加回）；2.4.6 改图技能支持多图引用（按 图1、图2… 标明主编辑图/角色/风格/场景等职责并传入 `node:<nodeId>`），创作助手侧边栏左侧新增拖拽手柄可调整宽度（320–960px，受 92vw 限制），宽度保存在本地并在刷新后恢复，双击手柄恢复默认 420px；2.4.7 修复侧边栏缩窄时底部工具栏按钮换行、挤压的问题，按钮不换行不压缩，模型标签自适应省略；2.4.8 助手会话按画布项目保存在标签页 `sessionStorage`，画布同步触发整页刷新后自动恢复对话、模型上下文、输入草稿、已选技能/引用、DSH 模型选择和侧栏打开状态，并清理刷新时未完成的工具调用尾段；2.4.9 修复助手通过 `@` 引用画布节点调用 `wujie_edit_image` / `wujie_generate_video` 时结果节点不连回原引用节点的问题：引用节点 ID 随工具请求传给网关，并与文件匹配结果合并写入任务 `sourceNodeIds`，结果节点创建后由 overlay 自动连线；2.5.0 修复网关热重载后 `tool-runtime.js` 仍被 Node ESM 缓存导致连线修复未生效的问题（入口改用带版本查询的导入），并让助手发起的生成任务优先由发起画布页的 worker 领取（原标签页失联约 20 秒后才允许其他标签页接管），避免多画布页同时打开时任务被别的页面抢走、当前页要等同步后才出现结果和 loading 节点；2.5.1 让 loading 节点加入生成预览：图片生成/编辑请求把请求 ID 传给网关，工具运行时轮询 ComfyUI 采样进度并把实时预览路径、预览 MIME 和步数写入画布任务，前端 loading 节点用预览图作为节点内容实时刷新（改图在首帧预览到达前先显示参考图，文生图先显示轻量生成中占位），完成后替换为最终图片；视频任务状态里的 `preview` 字段和步数也会透传到画布任务；2.6.0 创作助手的 `wujie_generate_image` / `wujie_edit_image` / `wujie_generate_video` 不再走网关离线任务队列，而是在当前页面直接调用画布原生 `host.generateNode`：先创建空的目标节点并用 `applyOps` 建立引用连线，再由原生流程完成实时预览、步数、结果写回和引用连接；工具结果返回结果节点的 `nodeId` 与图片/视频信息，不再返回本地文件路径。离线队列（含 2.5.1 的预览转发）继续用于 DSH 外部 `wujie_*` 工具直接调用，创作助手不再需要该兜底路径。独立浏览器打开画布时，仍可在窗口设置里填入任意 **OpenAI 兼容** 的外部模型 API。助手会读取当前画布状态、整理节点、@ 引用画布节点并调用现有 15 个媒体生成/编辑工具。
+   - DSH 端由 `dsh-wujie-bridge`（1.6.4+）在嵌入画布的本机 `127.0.0.1:8294` 同源接口 `/__assistant/config`、`/__assistant/models`、`/__assistant/chat` 提供；调用走 DSH 自己的 `llm` 服务，模型凭据不会离开 DSH。
+   - 网关接口：`GET/POST /api/plugins/canvas-agent/assistant/config`、`POST /api/plugins/canvas-agent/assistant/models`、`POST /api/plugins/canvas-agent/assistant/chat`、`POST /api/plugins/canvas-agent/assistant/materialize`。
+   - API Key 保存在网关插件数据目录 `canvas-agent-data/assistant/config.json`（不回传浏览器、不写入画布项目）；`@` 引用的节点通过 `node:<nodeId>` 传给工具，由浏览器从当前画布缓存取出素材经本机网关临时物化后交给 `wujie_*` 工具。
+   - 2.2.0 权限声明更新为 `network: ["gateway","cloud"]`、`secrets: "plugin"`，因为插件会由本机网关访问用户配置的外部模型地址并保存该 API Key。
+   - 对话记录按画布项目保存在当前标签页 `sessionStorage`，刷新或同步重载后自动恢复；助手提供 `canvas_get_state`、`canvas_arrange_nodes`、`canvas_update_node` 三个画布工具，并通过原生生成流程调用图片/视频生成能力。
 
 ## 功能说明
 
@@ -52,11 +59,9 @@
 4. 如果从旧版升级：旧独立 `canvas-sync` 插件应停用并移出插件目录，避免重复同步；同步数据目录已由旧名迁为 `canvas-agent-sync-data`，网关会继续读取原快照和素材。
 5. 画布打开项目后才会创建节点；没有打开项目时生成任务先保存在队列里。
 
-> **升级后请重启一次网关/工作台（2.1.2 起的重要说明）**
+> **升级与重载说明（2.5.0 起）**
 >
-> 为满足市场安全扫描，2.1.2 把 `gateway/index.js → gateway/tool-runtime.js → gateway/toolkit-adapters.js` 的加载改为普通静态 ESM `import`，不再使用带 `?t=时间戳` 的动态导入。静态模块由同一个 Node 网关进程按固定 URL 缓存，因此**安装/更新 `canvas-agent` 后，请重启一次无界网关或整个工作台**，确保 `tool-runtime.js`、`toolkit-adapters.js` 等运行时文件全部加载磁盘上的新版。只重载外层插件入口而不重启进程时，工具运行时代码可能仍是旧缓存（例如版本号已是新版，但参数校验、输出字段或适配器行为仍像旧版）。
->
-> 这只影响**插件程序代码的热更新**，不影响**画布数据的同步与保存**：项目、节点、连线、快照、图片/视频素材仍正常写入磁盘快照、浏览器 IndexedDB 和网关素材库，重启后不会因此丢失或回退到旧画布。更新后建议在插件页确认 enabled/版本，再刷新画布页面；若运行时行为与版本说明不一致，以重启网关进程后的结果为准。
+> `gateway/index.js` 对 `tool-runtime.js`、`video-supervisor.js` 使用带 `?rev=` 的静态 ESM 导入：它们仍是普通静态 `import`，但网关入口热重载时会加载对应的运行时版本，避免 Node 继续使用旧模块缓存。`toolkit-adapters.js` 等未带版本查询的模块仍受 Node ESM 缓存影响，因此**若更新后运行时行为仍像旧版，请重启一次无界网关或整个工作台**。这只影响插件程序代码的热更新，不影响画布数据同步与保存；画布客户端脚本更新后请刷新页面。
 
 运行环境：无界画布插件引擎 `>=0.24`，网关 `>=0.24`；生图/视频实际执行需要本机网关及 ComfyUI 工作流可用。插件不内置模型，不需要额外 npm 依赖。
 
@@ -104,9 +109,10 @@
 
 | 文件 | 说明 |
 |---|---|
-| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.1.4 |
+| `plugin.json` | 插件清单：id `canvas-agent`，名称「画布代理与同步」，版本 2.6.1 |
 | `index.js` | 客户端：画布 overlay 执行器 + 合并的同步器（同一入口，`installCanvasSync` 内部作用域） |
 | `gateway/index.js` | 网关：任务队列路由、工具执行路由（含重工具并发上限）、活跃任务查询、看门狗接线、合并的同步路由 |
+| `gateway/assistant.js` | 创作助手网关桥：外部模型配置与转发、DSH 同源助手桥接、`@` 引用素材临时物化 |
 | `gateway/video-supervisor.js` | 视频后台看门狗：接管/恢复/心跳存活判定、404/连续异常/超时收尾、并发限制与 `/active` 存活判定 |
 | `gateway/tool-runtime.js` | 基础 7 个 `wujie_*` 工具的实际执行逻辑（原 DSH 桥接业务逻辑迁移） |
 | `gateway/toolkit-adapters.js` | 超分、图片/视频便捷工具包、LoRA 等 8 个适配工具的实现 |
@@ -123,8 +129,8 @@
 
 按无界画布投稿 skill 的清单约定填写：
 
-- `permissions.network: ["gateway"]`：只访问本机无界画布网关（工具执行通过 `http://127.0.0.1:<网关端口>` 的网关接口，由网关再调用本机 ComfyUI/工作流）；不访问外部网络，不直连 ComfyUI，不包含任何 API Key/token。
-- `permissions.secrets: "none"`：不读取、保存或回传密钥。
+- `permissions.network: ["gateway", "cloud"]`：工具执行访问本机无界画布网关（网关再调用本机 ComfyUI/工作流）；2.2.0 的内置助手由本机网关访问用户在助手设置中明确配置的外部 OpenAI 兼容模型地址（`cloud`）。不直连 ComfyUI。
+- `permissions.secrets: "plugin"`：2.2.0 内置助手的 API Key 由网关保存在插件数据目录 `canvas-agent-data/assistant/config.json`，不写入画布项目、不返回浏览器，也不出现在日志或工具结果中。
 - `permissions.storage: "plugin"` / `permissions.fs: "plugin"`：网关只为插件自身写入队列、素材、共享快照、Blob 和备份；落点在网关 `data/canvas-agent-data` 与 `data/canvas-agent-sync-data`，不在插件安装目录内，不改用户其他文件。停用/卸载保留这些数据以便重新启用后恢复。
 - `defaultEnabled: false`：按投稿指引第三方插件默认禁用；首次发现后是否启用由用户在插件页决定（本机手动启用状态不受影响）。
 - `contributes.canvasOverlays: ["canvas-agent-host"]`：客户端通过 `ctx.canvas.canvasOverlays.register` 注册的 overlay id；`contributes.routes` 列出实际挂载的 `/api/plugins/canvas-agent/*` 和兼容保留的 `/api/plugins/canvas-sync/*` 路由前缀（仅声明，实际挂载由网关入口 `apply` 完成）。
@@ -132,6 +138,16 @@
   - 14 条来自浏览器本地存储：客户端必须直接使用浏览器的 `localStorage`（同步版本标记、标签页 leader 锁、客户端 id）、`sessionStorage`（agent worker id）和画布同源 IndexedDB（读取/写回 `canvas_store`、`image_files`、`media_files`）才能同步现有画布数据；这些是画布原生数据格式所需，无法用 `ctx.canvas.storage` 的插件键值存储替代。
   - 2 条来自 `gateway/tool-runtime.js` 的 `process.env.WUJIE_FFMPEG`、`process.env.WUJIE_FFPROBE` 读取（`reads process.env; use host services`）：仅用于可选覆盖本地 `ffmpeg`/`ffprobe` 可执行文件路径，不读取、不保存任何 API Key/token/密钥。
 - 画布页面内的生成节点只通过宿主公开的 `ctx.canvas.canvasOverlays`、原生节点 `host.addNode/updateNode/updateMetadata/uploadImage/uploadMedia/applyOps` API 写入；不使用宿主私有包或 `@/` 导入，不修改宿主核心文件。
+
+## 技能提示词参考
+
+2.4.5 的创作技能参考了以下公开 skill 的方法，并由本项目改写成适用于画布助手的精简中文提示词，未整段复制：
+
+- [MiniMax-AI/MiniMax-H3](https://github.com/MiniMax-AI/MiniMax-H3)（H3 字段、模式与对白/声音结构）
+- [Felo-Inc/agent-video-skills](https://github.com/Felo-Inc/agent-video-skills)（MIT）：`video-prompt-studio`、`cinematic-shot-list`
+- [zenstory-ai/drama-skills](https://github.com/zenstory-ai/drama-skills)（MIT）：`short-drama-storyboard`、`short-drama-video-prompts` 的轻量模式
+- [Melatonin-CZ/screenwriting-skill](https://github.com/Melatonin-CZ/screenwriting-skill)（剧本结构方法参考）
+- [veryCoolTimo/imagegen-skills](https://github.com/veryCoolTimo/imagegen-skills)（MIT）：`image-prompt`
 
 ## 许可
 

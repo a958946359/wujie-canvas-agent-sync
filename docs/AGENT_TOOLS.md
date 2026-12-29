@@ -1,8 +1,10 @@
 # canvas-agent Agent 工具手册
 
-面向 **DSH 以外的 Agent、脚本与其他调用方**。DSH 内置 Agent 由 `dsh-wujie-canvas` 插件的系统提示直接提供同等规则；本文件与网关 `GET /api/plugins/canvas-agent/tools` 的 `guidance` 保持同步。版本基线：**canvas-agent 2.1.4**。
+面向 **DSH 以外的 Agent、脚本与其他调用方**。DSH 内置 Agent 由 `dsh-wujie-canvas` 插件的系统提示直接提供同等规则；本文件与网关 `GET /api/plugins/canvas-agent/tools` 的 `guidance` 保持同步。版本基线：**canvas-agent 2.6.1**。
 
-> **部署/升级提示**：2.1.2 起网关运行时使用普通静态 ESM 导入（不再用时间戳动态 `import()` 绕过缓存）。升级插件文件后请重启一次无界网关/工作台，确保同一 Node 进程不继续使用旧的 `tool-runtime.js`/`toolkit-adapters.js` 模块缓存；此缓存只影响插件代码版本，不影响画布数据同步与持久化。
+> **范围说明**：本手册的工具通过网关任务队列工作，适合 DSH 外部工具、脚本和其他调用方，也支持画布未打开时先生成、打开后补建节点。无界画布内置创作助手（2.6.0+）在页面内直接调用原生 `host.generateNode`，不经过这里的任务队列。
+>
+> **部署/升级提示**：2.5.0 起 `gateway/index.js` 对 `tool-runtime.js`、`video-supervisor.js` 使用带 `?rev=` 的静态 ESM 导入，网关入口热重载时会加载对应的运行时版本；`toolkit-adapters.js` 等未带版本查询的模块仍受 Node ESM 缓存影响。若升级后行为仍像旧版，请重启一次无界网关/工作台；画布客户端脚本更新后刷新画布页面。此缓存只影响插件代码版本，不影响画布数据同步与持久化。
 
 ## 1. 如何发现与调用
 

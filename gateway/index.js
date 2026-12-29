@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createLimiter, createVideoSupervisor, isJobLive } from "./video-supervisor.js";
-import { createWujieToolRunner } from "./tool-runtime.js";
+import { createLimiter, createVideoSupervisor, isJobLive } from "./video-supervisor.js?rev=2.5.1";
+import { createWujieToolRunner } from "./tool-runtime.js?rev=2.5.1";
+import { installAssistantGateway } from "./assistant.js";
 
 export const inject = ["gateway"];
 
@@ -16,6 +17,7 @@ const DELIVERED_KEEP_MS = 2 * 60 * 60 * 1000;
 const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
 const KINDS = new Set(["image", "edit", "video"]);
 const STATES = new Set(["queued", "running", "succeeded", "failed", "cancelled"]);
+const TERMINAL_STATES = new Set(["succeeded", "failed", "cancelled"]);
 // Heavy generation tools are serialized through a small FIFO so a burst of
 // tool calls cannot flood the single-GPU gateway. Status/cancel/list calls are
 // not limited.
@@ -97,6 +99,10 @@ function publicJob(job) {
         phase: job.phase || null,
         step: job.step === undefined || job.step === null ? null : Number(job.step),
         totalSteps: job.totalSteps === undefined || job.totalSteps === null ? null : Number(job.totalSteps),
+        previewUrl: typeof job.previewUrl === "string" ? job.previewUrl : null,
+        previewMime: typeof job.previewMime === "string" ? job.previewMime : null,
+        previewStep: job.previewStep === undefined || job.previewStep === null ? null : Number(job.previewStep),
+        previewTotal: job.previewTotal === undefined || job.previewTotal === null ? null : Number(job.previewTotal),
         error: job.error || null,
         taskId: job.taskId || null,
         media: (Array.isArray(job.media) ? job.media : []).slice().sort((a, b) => Number(a.index) - Number(b.index)),
@@ -220,12 +226,18 @@ export function apply(ctx) {
                 sourceNodeIds: Array.isArray(body.sourceNodeIds)
                     ? body.sourceNodeIds.map((id) => String(id || "").trim()).filter(Boolean).slice(0, 16)
                     : [],
+                originWorkerId: typeof body.originWorkerId === "string" ? body.originWorkerId.trim().slice(0, 120) : "",
+                originSeenAt: Date.now(),
                 expectedCount: Math.max(0, Math.min(30, Number(body.expectedCount) || 0)),
                 state: "queued",
                 progress: 0,
                 phase: null,
                 step: null,
                 totalSteps: null,
+                previewUrl: null,
+                previewMime: null,
+                previewStep: null,
+                previewTotal: null,
                 error: null,
                 taskId: null,
                 media: [],
@@ -305,6 +317,25 @@ export function apply(ctx) {
                 const value = Number(body.totalSteps);
                 job.totalSteps = Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
             }
+            const terminal = TERMINAL_STATES.has(job.state);
+            if (!terminal) {
+                if (body.previewUrl !== undefined) {
+                    const raw = body.previewUrl === null ? "" : String(body.previewUrl || "").trim();
+                    job.previewUrl = /^(?:https?:\/\/|\/(?!\/)|data:image\/|blob:)/i.test(raw) && raw.length <= 1000 ? raw : null;
+                }
+                if (body.previewMime !== undefined) {
+                    const raw = body.previewMime === null ? "" : String(body.previewMime || "").trim();
+                    job.previewMime = raw && raw.length <= 100 ? raw : null;
+                }
+                if (body.previewStep !== undefined) {
+                    const value = Number(body.previewStep);
+                    job.previewStep = Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
+                }
+                if (body.previewTotal !== undefined) {
+                    const value = Number(body.previewTotal);
+                    job.previewTotal = Number.isFinite(value) ? Math.max(0, Math.round(value)) : null;
+                }
+            }
             if (body.error !== undefined) job.error = body.error === null ? null : String(body.error).slice(0, 2000);
             if (body.taskId !== undefined) job.taskId = body.taskId === null ? null : String(body.taskId).slice(0, 200);
             if (body.title !== undefined && typeof body.title === "string") job.title = body.title.slice(0, 120);
@@ -320,10 +351,14 @@ export function apply(ctx) {
                 job.watchOwner = value || null;
             }
             if (body.watchdogPending !== undefined) job.watchdogPending = body.watchdogPending === true;
-            if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") {
+            if (TERMINAL_STATES.has(job.state)) {
                 job.watchdogPending = false;
                 job.heartbeatAt = 0;
                 job.watchOwner = null;
+                job.previewUrl = null;
+                job.previewMime = null;
+                job.previewStep = null;
+                job.previewTotal = null;
             }
             job.updatedAt = new Date().toISOString();
             saveJobs(jobs);
@@ -388,6 +423,7 @@ export function apply(ctx) {
         fs.createReadStream(file).pipe(res);
     });
 
+    const ORIGIN_HOLD_MS = 20000;
     router.post("/api/plugins/canvas-agent/poll", (req, res) => {
         try {
             const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -399,6 +435,17 @@ export function apply(ctx) {
             let touched = false;
             for (const job of jobs) {
                 if (job.delivered) continue;
+                const preferred = String(job.originWorkerId || "");
+                if (preferred && preferred !== workerId) {
+                    const seen = Number(job.originSeenAt) || 0;
+                    if (now - seen <= ORIGIN_HOLD_MS) continue;
+                    job.originWorkerId = workerId;
+                    job.originSeenAt = now;
+                    touched = true;
+                } else if (preferred === workerId) {
+                    job.originSeenAt = now;
+                    touched = true;
+                }
                 const lease = job.lease;
                 if (lease && lease.workerId !== workerId && now - (Number(lease.at) || 0) > LEASE_MS) {
                     job.lease = null;
@@ -505,6 +552,10 @@ export function apply(ctx) {
         const body = req.body && typeof req.body === "object" ? req.body : {};
         const toolName = typeof body.tool === "string" ? body.tool.trim() : "";
         const args = body.args && typeof body.args === "object" && !Array.isArray(body.args) ? body.args : {};
+        const sourceNodeIds = Array.isArray(body.sourceNodeIds)
+            ? Array.from(new Set(body.sourceNodeIds.map((id) => String(id || "").trim()).filter(Boolean))).slice(0, 16)
+            : [];
+        const originWorkerId = String(req.headers["x-canvas-agent-worker-id"] || body.workerId || "").trim().slice(0, 120);
         if (!toolName) return res.status(400).json({ ok: false, error: "缺少工具名 tool", code: "MISSING_TOOL" });
         const controller = new AbortController();
         const abortOnDisconnect = () => {
@@ -519,7 +570,7 @@ export function apply(ctx) {
                 return res.status(400).json({ ok: false, error: "未知的画布工具：" + toolName, code: "UNKNOWN_TOOL" });
             }
             if (HEAVY_TOOL_NAMES.has(toolName)) releaseHeavy = await heavyToolLimiter.acquire(controller.signal);
-            const result = await runner.execute(toolName, args, controller.signal);
+            const result = await runner.execute(toolName, args, controller.signal, { sourceNodeIds, workerId: originWorkerId });
             if (!res.headersSent) return res.json({ ok: true, tool: toolName, result });
         } catch (error) {
             if (controller.signal.aborted) {
@@ -536,6 +587,7 @@ export function apply(ctx) {
         }
     });
 
+    installAssistantGateway(ctx, router, { dataDir: DATA_DIR, logger: ctx.gateway?.logger });
     ctx.effect(() => ctx.gateway.routes.mount("canvas-agent", router));
     installCanvasSyncGateway(ctx, router);
 }

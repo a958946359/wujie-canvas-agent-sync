@@ -171,6 +171,10 @@ export function createVideoSupervisor(options = {}) {
     job.heartbeatAt = 0;
     job.watchdogPending = false;
     job.watchOwner = 'supervisor';
+    job.previewUrl = null;
+    job.previewMime = null;
+    job.previewStep = null;
+    job.previewTotal = null;
     job.updatedAt = new Date(now()).toISOString();
     saveJobs(jobs);
     stats.failed += 1;

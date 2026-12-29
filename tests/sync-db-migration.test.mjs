@@ -9,7 +9,7 @@ const clientSource = readFileSync(new URL('index.js', root), 'utf8')
 
 test('release version is consistent across client and plugin manifest', () => {
   assert.equal(id, 'canvas-agent')
-  assert.equal(version, '2.1.4')
+  assert.equal(version, '2.6.1')
   assert.equal(manifest.id, id)
   assert.equal(manifest.version, version)
 })

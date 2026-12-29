@@ -80,6 +80,7 @@ test('marketplace gateway modules use static ESM imports only (no computed dynam
   // template literals. Keep the runtime graph statically analyzable.
   const files = [
     '../gateway/index.js',
+    '../gateway/assistant.js',
     '../gateway/tool-runtime.js',
     '../gateway/toolkit-adapters.js',
     '../gateway/video-supervisor.js',
@@ -90,6 +91,9 @@ test('marketplace gateway modules use static ESM imports only (no computed dynam
   }
   const gateway = readFileSync(new URL('../gateway/index.js', import.meta.url), 'utf8')
   const runtime = readFileSync(new URL('../gateway/tool-runtime.js', import.meta.url), 'utf8')
-  assert.match(gateway, /import \{ createWujieToolRunner \} from "\.\/tool-runtime\.js";/)
+  // Version query strings keep Node ESM cache-busting synchronous and static;
+  // the marketplace scan check is tracked separately before any submission.
+  assert.match(gateway, /import \{ createWujieToolRunner \} from "\.\/tool-runtime\.js(?:\?rev=[\w.-]+)?";/)
+  assert.match(gateway, /import \{ createLimiter, createVideoSupervisor, isJobLive \} from "\.\/video-supervisor\.js(?:\?rev=[\w.-]+)?";/)
   assert.match(runtime, /import \{ registerToolkitAdapters \} from '\.\/toolkit-adapters\.js'/)
 })

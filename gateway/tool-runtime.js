@@ -637,6 +637,18 @@ function snapshotOf(data, id) {
     if (step !== undefined) snapshot.step = Number(step) || 0
     if (total !== undefined) snapshot.totalSteps = Number(total) || 0
   }
+  if (data?.preview && typeof data.preview === 'object') {
+    if (typeof data.preview.url === 'string' && data.preview.url.trim()) {
+      snapshot.previewUrl = data.preview.url.trim().slice(0, 1000)
+    }
+    if (typeof data.preview.mime === 'string' && data.preview.mime.trim()) {
+      snapshot.previewMime = data.preview.mime.trim().slice(0, 100)
+    }
+    const previewStep = Number(data.preview.step)
+    const previewTotal = Number(data.preview.total)
+    if (Number.isFinite(previewStep)) snapshot.previewStep = Math.max(0, Math.round(previewStep))
+    if (Number.isFinite(previewTotal)) snapshot.previewTotal = Math.max(0, Math.round(previewTotal))
+  }
   if (data?.model) snapshot.model = String(data.model)
   if (data?.error) {
     snapshot.error = typeof data.error === 'string'
@@ -763,6 +775,81 @@ export function apply(ctx, config) {
     }
   }
 
+  // Stream ComfyUI sampler frames for synchronous image generation/editing.
+  // Wujie binds a submitted prompt to the X-Request-Id header we send, then
+  // exposes the latest preview and step via /api/progress/:requestId.
+  function startImageProgressReporter(base, headers, jobId, signal) {
+    if (!jobId) return { requestId: '', async stop() {} }
+    const requestId = 'img_' + String(jobId).replace(/[^\w.:-]/g, '')
+    const controller = new AbortController()
+    let stopped = false
+    let timer = null
+    let active = Promise.resolve()
+    let lastSignature = ''
+    const abort = () => {
+      stopped = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      controller.abort()
+    }
+    if (signal) {
+      if (signal.aborted) abort()
+      else signal.addEventListener('abort', abort, { once: true })
+    }
+    const poll = async () => {
+      if (stopped) return
+      try {
+        const progress = await requestJson(base, `/api/progress/${encodeURIComponent(requestId)}`, {
+          headers,
+          timeoutMs: 5000,
+          signal: controller.signal,
+        })
+        if (stopped || !progress || typeof progress !== 'object') return
+        const patch = {}
+        const rawPreview = typeof progress.preview_url === 'string' ? progress.preview_url.trim() : ''
+        if (rawPreview && /^(?:https?:\/\/|\/(?!\/)|data:image\/|blob:)/i.test(rawPreview)) {
+          patch.previewUrl = rawPreview.slice(0, 1000)
+          if (typeof progress.preview_mime === 'string' && progress.preview_mime.trim()) {
+            patch.previewMime = progress.preview_mime.trim().slice(0, 100)
+          }
+        }
+        const total = Math.max(0, Math.round(Number(progress.total) || 0))
+        if (total > 0) {
+          const step = Math.min(total, Math.max(0, Math.round(Number(progress.step) || 0)))
+          patch.step = step
+          patch.totalSteps = total
+          patch.progress = Math.min(0.95, 0.05 + (step / total) * 0.9)
+          patch.phase = 'sampling'
+          if (patch.previewUrl) {
+            patch.previewStep = step
+            patch.previewTotal = total
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          const signature = JSON.stringify(patch)
+          if (signature !== lastSignature) {
+            lastSignature = signature
+            await agentUpdate(base, headers, jobId, patch)
+          }
+        }
+      } catch {
+        // Preview reporting is best effort and must never break generation.
+      }
+      if (!stopped) timer = setTimeout(() => { active = poll() }, 700)
+    }
+    active = poll()
+    return {
+      requestId,
+      async stop() {
+        abort()
+        if (signal) signal.removeEventListener('abort', abort)
+        try { await active } catch { /* ignore */ }
+      },
+    }
+  }
+
   async function agentFindByTask(base, headers, taskId) {
     if (!taskId) return null
     try {
@@ -876,6 +963,16 @@ export function apply(ctx, config) {
     if (snapshot.phase) patch.phase = snapshot.phase
     if (typeof snapshot.step === 'number') patch.step = snapshot.step
     if (typeof snapshot.totalSteps === 'number') patch.totalSteps = snapshot.totalSteps
+    if (typeof snapshot.previewUrl === 'string' && snapshot.previewUrl) {
+      try {
+        patch.previewUrl = new URL(snapshot.previewUrl, base + '/').toString().slice(0, 1000)
+      } catch {
+        patch.previewUrl = snapshot.previewUrl
+      }
+      if (snapshot.previewMime) patch.previewMime = snapshot.previewMime
+      if (typeof snapshot.previewStep === 'number') patch.previewStep = snapshot.previewStep
+      if (typeof snapshot.previewTotal === 'number') patch.previewTotal = snapshot.previewTotal
+    }
     await agentUpdate(base, headers, jobId, patch)
   }
 
@@ -1147,14 +1244,20 @@ export function apply(ctx, config) {
         mode: mode || '',
         params: body.params || {},
         expectedCount: count || 1,
+        originWorkerId: exec.workerId || '',
       }, exec.signal)
       if (jobId) await agentUpdate(base, headers, jobId, { state: 'running', progress: 0.05 })
+      const reporter = startImageProgressReporter(base, headers, jobId, exec.signal)
       let payload
       let images
       try {
         payload = await requestJson(base, '/v1/images/generations', {
           method: 'POST',
-          headers: { ...headers, 'content-type': 'application/json' },
+          headers: {
+            ...headers,
+            'content-type': 'application/json',
+            ...(reporter.requestId ? { 'x-request-id': reporter.requestId } : {}),
+          },
           json: body,
           timeoutMs: settings.requestTimeoutMs,
           signal: exec.signal,
@@ -1163,6 +1266,8 @@ export function apply(ctx, config) {
       } catch (error) {
         if (jobId) await agentUpdate(base, headers, jobId, { state: 'failed', error: error?.message || String(error) })
         throw error
+      } finally {
+        await reporter.stop()
       }
       const result = { model, count: images.length, images }
       if (typeof payload?.seed === 'number' && Number.isFinite(payload.seed)) result.seed = payload.seed
@@ -1285,7 +1390,7 @@ export function apply(ctx, config) {
       if (requestParams !== undefined) form.append('params', JSON.stringify(requestParams))
       for (const file of files) await addFileToForm(form, 'image', file, exec.signal)
 
-      const sourceNodeIds = await agentFindNodeIdsForFiles(base, headers, files)
+      const sourceNodeIds = mergeSourceNodeIds(exec.sourceNodeIds, await agentFindNodeIdsForFiles(base, headers, files))
       const jobId = await agentCreate(base, headers, {
         kind: 'edit',
         title: agentJobTitle(prompt, '编辑'),
@@ -1295,14 +1400,16 @@ export function apply(ctx, config) {
         params: requestParams || {},
         sourceNodeIds,
         expectedCount: count || 1,
+        originWorkerId: exec.workerId || '',
       }, exec.signal)
       if (jobId) await agentUpdate(base, headers, jobId, { state: 'running', progress: 0.05 })
+      const reporter = startImageProgressReporter(base, headers, jobId, exec.signal)
       let payload
       let images
       try {
         payload = await requestJson(base, '/v1/images/edits', {
           method: 'POST',
-          headers,
+          headers: { ...headers, ...(reporter.requestId ? { 'x-request-id': reporter.requestId } : {}) },
           body: form,
           timeoutMs: settings.requestTimeoutMs,
           signal: exec.signal,
@@ -1311,6 +1418,8 @@ export function apply(ctx, config) {
       } catch (error) {
         if (jobId) await agentUpdate(base, headers, jobId, { state: 'failed', error: error?.message || String(error) })
         throw error
+      } finally {
+        await reporter.stop()
       }
       const result = { model, count: images.length, images }
       if (mode !== undefined) result.mode = mode
@@ -1449,7 +1558,7 @@ export function apply(ctx, config) {
       for (const file of videos) await addFileToForm(form, 'videos', file, exec.signal)
       for (const file of audios) await addFileToForm(form, 'audios', file, exec.signal)
 
-      const sourceNodeIds = await agentFindNodeIdsForFiles(base, headers, [...images, ...videos])
+      const sourceNodeIds = mergeSourceNodeIds(exec.sourceNodeIds, await agentFindNodeIdsForFiles(base, headers, [...images, ...videos]))
       const jobId = await agentCreate(base, headers, {
         kind: 'video',
         title: agentJobTitle(prompt, '视频'),
@@ -1459,6 +1568,7 @@ export function apply(ctx, config) {
         params: mergedParams,
         sourceNodeIds,
         expectedCount: 1,
+        originWorkerId: exec.workerId || '',
       }, exec.signal)
       let created
       try {
@@ -1637,6 +1747,21 @@ export function apply(ctx, config) {
 // The DSH bridge now only forwards {tool,args} to /tools/execute; this runtime
 // owns generation, video progress/cancel sync, file outputs and canvas jobs.
 // ---------------------------------------------------------------------------
+function mergeSourceNodeIds(explicit, discovered) {
+  const out = []
+  const seen = new Set()
+  for (const list of [explicit, discovered]) {
+    for (const raw of Array.isArray(list) ? list : []) {
+      const id = String(raw || '').trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      out.push(id)
+      if (out.length >= 16) return out
+    }
+  }
+  return out
+}
+
 export function createWujieToolRunner(config = {}) {
   const tools = new Map()
   const fakeCtx = { tools: { register(tool) { tools.set(tool.name, tool); return () => {} } } }
@@ -1654,14 +1779,18 @@ export function createWujieToolRunner(config = {}) {
         ...(tool.output && tool.output.schema ? { outputSchema: tool.output.schema } : {}),
       }))
     },
-    async execute(name, args = {}, signal) {
+    async execute(name, args = {}, signal, context = {}) {
       const tool = tools.get(name)
       if (!tool) {
         const error = new Error('未知的画布工具：' + name)
         error.code = 'UNKNOWN_TOOL'
         throw error
       }
-      return await tool.execute(args || {}, { signal })
+      return await tool.execute(args || {}, {
+        signal,
+        sourceNodeIds: Array.isArray(context && context.sourceNodeIds) ? context.sourceNodeIds : [],
+        workerId: typeof context?.workerId === "string" ? context.workerId : "",
+      })
     },
   }
 }
